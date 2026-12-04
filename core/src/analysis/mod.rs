@@ -24,7 +24,7 @@
 //! elsewhere, or if Apple's decoder refuses a file, with symphonia
 //! (`portable`). Both feed a [`Meter`].
 
-#[cfg(target_vendor = "apple")]
+#[cfg(all(target_vendor = "apple", not(feature = "portable-only")))]
 mod apple;
 mod portable;
 
@@ -203,7 +203,7 @@ impl Meter {
 /// Decodes and measures the file at `path`. Stops with
 /// [`Error::cancelled`] once `cancel` is set.
 pub fn analyze(path: &Path, cancel: &AtomicBool) -> Result<Analysis> {
-    #[cfg(target_vendor = "apple")]
+    #[cfg(all(target_vendor = "apple", not(feature = "portable-only")))]
     {
         match apple::analyze(path, cancel) {
             Ok(mut a) => {
@@ -234,7 +234,7 @@ pub fn analyze(path: &Path, cancel: &AtomicBool) -> Result<Analysis> {
             }),
         }
     }
-    #[cfg(not(target_vendor = "apple"))]
+    #[cfg(not(all(target_vendor = "apple", not(feature = "portable-only"))))]
     portable::analyze(path, cancel)
 }
 
@@ -297,7 +297,7 @@ pub mod tests {
         let p = tone(&dir, -18.0);
         let portable = portable::analyze(&p, &AtomicBool::new(false)).unwrap();
         assert!((portable.loudness + 18.0).abs() < 0.1, "portable read {}", portable.loudness);
-        #[cfg(target_vendor = "apple")]
+        #[cfg(all(target_vendor = "apple", not(feature = "portable-only")))]
         {
             let apple = apple::analyze(&p, &AtomicBool::new(false)).unwrap();
             assert!((apple.loudness - portable.loudness).abs() < 0.05, "{} vs {}", apple.loudness, portable.loudness);

@@ -91,7 +91,8 @@ pub fn analyze(path: &Path, cancel: &AtomicBool) -> Result<Analysis> {
 }
 
 /// How long the file says it is (seconds), from its headers alone, without
-/// decoding. None if it doesn't say.
+/// decoding. None if it doesn't say. (Checks Apple's decoder's results.)
+#[cfg_attr(not(all(target_vendor = "apple", not(feature = "portable-only"))), allow(dead_code))]
 pub fn declared_seconds(path: &Path) -> Option<f64> {
     let file = File::open(path).ok()?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());

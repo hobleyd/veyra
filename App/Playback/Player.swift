@@ -434,7 +434,7 @@ final class Player: ObservableObject {
         }
         #endif
         scrobbleIfDue(force: false)
-        if Date().timeIntervalSince(lastSave) > 15 { save() }
+        if Date().timeIntervalSince(lastSave) > 5 { save() }
     }
 
     /// Counts a play once half the song, or four minutes, has been heard.
