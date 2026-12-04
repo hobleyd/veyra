@@ -12,6 +12,20 @@ plays anywhere, including in the car through CarPlay.
   new music that fits arrives by itself. If more songs match than the limit, Veyra takes a
   sample, and the same songs stay in it from one sync to the next, so they aren't downloaded
   twice.
+- **Every song as loud as the next.** Each synced song is measured once, the way broadcasters
+  measure loudness (EBU R128). It then plays turned up or down to the same level (−16 LUFS),
+  so a quiet 1970s master sits level with a loud modern one. Across a real 45-song sync the
+  spread went from 10 dB to 0. A limiter catches the peaks of quiet songs that get turned up,
+  so nothing clips. You can turn this off in Settings.
+- **Waveforms.** Now Playing shows the whole song's waveform with what has played highlighted;
+  drag along it to seek. Songs not yet measured (streamed) show a live waveform instead, and the
+  mini player has a small live level meter.
+- **Shuffle that doesn't repeat.** Playlists, smart lists, artists and the whole library play in
+  random order, and every song plays once before any repeats. When a cycle finishes, the next
+  one starts, and never with the song that just played. The engine remembers each cycle, so
+  quitting the app or rebooting the phone doesn't reset it. Albums play in order.
+- **Damaged files.** If a file on the server is corrupt, the Sync screen lists it and says how
+  much of it plays.
 - **CarPlay.** Playlists, Smart lists, Albums and Artists tabs, covering everything on the phone.
   It works without signal, starts with nothing on the phone's screen, and has shuffle and repeat
   on Now Playing.
@@ -24,15 +38,33 @@ plays anywhere, including in the car through CarPlay.
 
 ## How it's built
 
-    core/      the engine, in Rust: Subsonic API, the phone's library (SQLite), smart lists, sync
-    App/       the iOS app, in Swift: SwiftUI screens, the player, CarPlay
-    Tests/     the app's unit tests (the play queue's rules)
-    tools/     icon generator, install-to-iPhone and simulator scripts, a mock AirSonic server
+    core/src/
+      subsonic.rs, transport.rs   the server's API (HTTP behind a trait, so it can be faked)
+      db/                         the phone's library in SQLite, with numbered migrations
+      smart.rs                    smart lists
+      sync.rs                     downloads, analysis pass, clean-up
+      analysis/                   loudness + waveform (Apple's decoders, symphonia fallback)
+      cycle.rs                    the rules for shuffle cycles
+      api/                        what the app can call, one module per area
+      ffi.rs                      the C function Swift calls
+    App/
+      Core/        Engine (the FFI), MusicService (typed API), models, settings, sync monitor
+      Playback/    Player, PlayQueue (the queue's rules), AudioTap (levelling + metering)
+      ViewModels/  the screens' logic
+      Views/       SwiftUI screens
+      CarPlay/     the CarPlay scene
+    Tests/         XCTest: queue rules, view models (against a fake service), engine contract
+    tools/         icon, install-to-iPhone, simulator, mock AirSonic server
 
 The Swift app links the engine as a static library and talks to it through a single C function
-(`vy_call(method, json)`, see `core/include/veyra_core.h` and `core/src/api.rs`), the same
-pattern as kaiboard. Everything that can be tested without a phone lives in the engine and is
-covered by `cargo test`. The tests use a scripted fake server, so they run anywhere.
+(`vy_call(method, json)`, see `core/include/veyra_core.h` and `core/src/api/`), the same pattern
+as kaiboard. On the Swift side only `EngineMusicService` makes those calls. Screens, view
+models, the player and CarPlay depend on the `MusicService` protocol, so tests can give them a
+fake. Tests run at three levels:
+- `cargo test` covers the engine against a scripted fake server, generated audio and the EBU
+  reference tone.
+- XCTest covers the queue rules and the view models.
+- A contract test drives the real engine through the typed Swift service.
 
 The server is `https://airsonic.sharpblue.com.au` (the `airsonic` container from `../ansible`,
 Subsonic API 1.15.0) unless you change it in Settings. It signs in with Subsonic token
@@ -104,3 +136,8 @@ The upload also needs an app record for `au.com.sharpblue.veyra` in App Store Co
   Nothing is lost, but a big first sync is quickest with the app open on Wi-Fi.
 - **Mobile data.** The sync Veyra runs by itself when it opens waits for Wi-Fi ("Only on Wi-Fi",
   on by default). Sync Now always syncs, whatever the connection.
+- **Levelling and streams.** Songs streamed without being synced haven't been measured, so they
+  play at their own level (with the limiter still on) and show a live waveform instead of the
+  whole song's.
+- **Albums are levelled per track.** A quiet interlude on an album is brought up to the same
+  loudness as the songs around it.

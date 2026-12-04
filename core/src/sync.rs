@@ -278,10 +278,15 @@ impl Syncer {
         });
         for (id, rel) in todo {
             self.check_cancel()?;
-            match analysis::analyze(&self.data_dir.join(&rel), &self.cancel) {
+            let path = self.data_dir.join(&rel);
+            match analysis::analyze(&path, &self.cancel) {
                 Ok(a) => self.db.lock().unwrap().set_analysis(&id, &a)?,
                 Err(e) if e.is_cancelled() => return Err(e),
-                Err(_) => self.db.lock().unwrap().set_analysis_failed(&id)?,
+                // Only a file that can be read but not decoded is damaged. One
+                // that can't be opened (locked phone, missing) is tried again
+                // at the next sync.
+                Err(_) if std::fs::File::open(&path).is_ok() => self.db.lock().unwrap().set_analysis_failed(&id)?,
+                Err(_) => {}
             }
             self.set(|s| s.done += 1);
         }

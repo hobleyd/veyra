@@ -19,9 +19,9 @@ fn main() {
             let start = std::time::Instant::now();
             match veyra_core::analysis::analyze(std::path::Path::new(path), &Default::default()) {
                 Ok(a) => println!(
-                    "{:>6.1} LUFS  peak {:>5.1} dBTP  gain {:>+5.1} dB  -> {:>6.1} LUFS  {:>5.0}s audio in {:>5.2}s  {}",
+                    "{:>6.1} LUFS  peak {:>5.1} dBTP  gain {:>+5.1} dB  -> {:>6.1} LUFS  {:>5.0}s audio in {:>5.2}s  {:>4.0}% decoded  {}",
                     a.loudness, 20.0 * a.peak.log10(), a.gain_db, a.loudness + a.gain_db, a.seconds,
-                    start.elapsed().as_secs_f64(), path
+                    start.elapsed().as_secs_f64(), a.decoded * 100.0, path
                 ),
                 Err(e) => println!("error: {e}  {path}"),
             }

@@ -18,11 +18,6 @@ final class TapState: @unchecked Sendable {
     /// Count of buffers processed, so tests and logs can tell it's running.
     let buffers = Atomic<UInt64>(0)
 
-    // Touched only by the audio thread.
-    fileprivate var isFloat = false
-    fileprivate var envelope: Float = 1
-    fileprivate var releaseCoefficient: Float = 0.9995
-
     func set(gainDB: Double) {
         gain.store(Float(pow(10, gainDB / 20)).bitPattern, ordering: .relaxed)
     }
@@ -30,6 +25,18 @@ final class TapState: @unchecked Sendable {
     var currentRMS: Float { Float(bitPattern: rms.load(ordering: .relaxed)) }
     var currentPeak: Float { Float(bitPattern: peak.load(ordering: .relaxed)) }
     var currentReduction: Float { Float(bitPattern: reduction.load(ordering: .relaxed)) }
+}
+
+/// One tap's own working state, touched only by the audio thread. Each item
+/// gets its own, so a new song's tap starting can't disturb the last one's
+/// while they overlap.
+private final class TapContext {
+    let shared: TapState
+    var isFloat = false
+    var envelope: Float = 1
+    var releaseCoefficient: Float = 0.9995
+
+    init(shared: TapState) { self.shared = shared }
 }
 
 /// Loudness levelling and level metering inside AVPlayer's audio path, for
@@ -50,7 +57,7 @@ enum AudioTap {
         guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first else { return false }
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
-            clientInfo: UnsafeMutableRawPointer(Unmanaged.passRetained(state).toOpaque()),
+            clientInfo: UnsafeMutableRawPointer(Unmanaged.passRetained(TapContext(shared: state)).toOpaque()),
             init: tapInit,
             finalize: tapFinalize,
             prepare: tapPrepare,
@@ -61,7 +68,7 @@ enum AudioTap {
         let status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
                                                 kMTAudioProcessingTapCreationFlag_PostEffects, &tap)
         guard status == noErr, let tap else {
-            Unmanaged<TapState>.fromOpaque(callbacks.clientInfo!).release()
+            Unmanaged<TapContext>.fromOpaque(callbacks.clientInfo!).release()
             return false
         }
         let params = AVMutableAudioMixInputParameters(track: track)
@@ -80,32 +87,33 @@ private let tapInit: MTAudioProcessingTapInitCallback = { _, clientInfo, storage
 }
 
 private let tapFinalize: MTAudioProcessingTapFinalizeCallback = { tap in
-    Unmanaged<TapState>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
+    Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
 }
 
 private let tapPrepare: MTAudioProcessingTapPrepareCallback = { tap, _, format in
-    let state = Unmanaged<TapState>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+    let context = Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
     let asbd = format.pointee
-    state.isFloat = asbd.mFormatID == kAudioFormatLinearPCM
+    context.isFloat = asbd.mFormatID == kAudioFormatLinearPCM
         && asbd.mFormatFlags & kAudioFormatFlagIsFloat != 0 && asbd.mBitsPerChannel == 32
     // Release over about 300 ms at this rate.
     let rate = Float(asbd.mSampleRate > 0 ? asbd.mSampleRate : 44_100)
-    state.releaseCoefficient = expf(-1 / (0.3 * rate))
-    state.envelope = 1
+    context.releaseCoefficient = expf(-1 / (0.3 * rate))
+    context.envelope = 1
 }
 
 private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, bufferList, framesOut, flagsOut in
     guard MTAudioProcessingTapGetSourceAudio(tap, frames, bufferList, flagsOut, nil, framesOut) == noErr else { return }
-    let state = Unmanaged<TapState>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+    let context = Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+    let state = context.shared
     state.buffers.add(1, ordering: .relaxed)
-    guard state.isFloat else { return }
+    guard context.isFloat else { return }
 
     let buffers = UnsafeMutableAudioBufferListPointer(bufferList)
     let enabled = state.enabled.load(ordering: .relaxed) != 0
     let gain: Float = enabled ? Float(bitPattern: state.gain.load(ordering: .relaxed)) : 1
     let ceiling = AudioTap.ceiling
-    let release = state.releaseCoefficient
-    var envelope = state.envelope
+    let release = context.releaseCoefficient
+    var envelope = context.envelope
     var sumSquares: Float = 0
     var peak: Float = 0
     var minEnvelope: Float = 1
@@ -142,7 +150,7 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, 
             }
         }
     }
-    state.envelope = envelope
+    context.envelope = envelope
     let samples = max(1, count * channels)
     state.rms.store(sqrtf(sumSquares / Float(samples)).bitPattern, ordering: .relaxed)
     state.peak.store(peak.bitPattern, ordering: .relaxed)

@@ -18,6 +18,10 @@ final class FakeMusicService: MusicService, @unchecked Sendable {
     var genresResult: [Genre] = []
     var savedSmartLists: [(id: Int?, name: String, rule: SmartRule)] = []
     var cycle = CycleOrder(order: [], newCycle: false)
+    /// Answers cycle_order from the songs asked about, minus those marked
+    /// played: a tiny engine, so the player's cycle logic can be tested.
+    var simulateCycles = false
+    private var played: Set<String> = []
 
     func settings() async throws -> EngineSettings { record("settings"); return engineSettings }
     func ping() async throws -> Ping { record("ping"); return try pingResult.get() }
@@ -68,8 +72,22 @@ final class FakeMusicService: MusicService, @unchecked Sendable {
     func damagedSongs() async throws -> [DamagedSong] { damaged }
 
     func scrobble(songId: String, timeMs: Int) async throws -> Bool { true }
-    func cycleOrder(collection: String, songIds: [String], start: String?) async throws -> CycleOrder { cycle }
-    func cyclePlayed(collection: String, songId: String) async throws { record("cyclePlayed \(songId)") }
+    func cycleOrder(collection: String, songIds: [String], start: String?) async throws -> CycleOrder {
+        record("cycleOrder \(start ?? "-")")
+        guard simulateCycles else { return cycle }
+        return lock.withLock {
+            var rest = songIds.filter { !played.contains($0) }
+            let newCycle = rest.isEmpty
+            if newCycle { played = []; rest = songIds }
+            // As the engine does: a picked song plays first, played or not.
+            if let start, songIds.contains(start) { rest.removeAll { $0 == start }; rest.insert(start, at: 0) }
+            return CycleOrder(order: rest, newCycle: newCycle)
+        }
+    }
+    func cyclePlayed(collection: String, songId: String) async throws {
+        record("cyclePlayed \(songId)")
+        _ = lock.withLock { played.insert(songId) }
+    }
     func songAnalysis(id: String) async throws -> SongAnalysis? { nil }
 }
 

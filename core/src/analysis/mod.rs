@@ -67,6 +67,22 @@ pub struct Analysis {
 
 /// A damaged file is still measured if at least this much of it decodes.
 pub const MIN_DECODED: f64 = 0.5;
+/// Less than this much decoded counts as damaged. (Not 1.0: the length a
+/// variable-bitrate MP3 declares is only an estimate.)
+pub const COMPLETE: f64 = 0.97;
+
+/// How much of a file decoded, given the frames decoded and the frames it
+/// says it has (if it says). Refuses a file below [`MIN_DECODED`].
+pub fn decoded_fraction(decoded: u64, expected: Option<u64>) -> Result<f64> {
+    let fraction = match expected {
+        Some(n) if n > 0 => (decoded as f64 / n as f64).min(1.0),
+        _ => 1.0,
+    };
+    if fraction < MIN_DECODED {
+        return Err(Error::new(format!("only {:.0}% of the file decodes", fraction * 100.0)));
+    }
+    Ok(if fraction < COMPLETE { fraction } else { 1.0 })
+}
 
 /// The gain that brings `loudness` to the target, with the true peak at most
 /// [`LIMITER_RANGE_DB`] over the ceiling (for the limiter to catch).
@@ -133,6 +149,11 @@ impl Meter {
         })
     }
 
+    /// Frames measured so far.
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+
     pub fn channels(&self) -> usize {
         self.channels
     }
@@ -185,7 +206,23 @@ pub fn analyze(path: &Path, cancel: &AtomicBool) -> Result<Analysis> {
     #[cfg(target_vendor = "apple")]
     {
         match apple::analyze(path, cancel) {
-            Ok(a) => Ok(a),
+            Ok(mut a) => {
+                // Apple's decoder takes some formats' length from the file's
+                // actual size, so it can't see a truncated file. The length
+                // the file declares can.
+                if a.decoded >= COMPLETE {
+                    if let Some(declared) = portable::declared_seconds(path).filter(|d| *d > 0.0) {
+                        let fraction = a.seconds / declared;
+                        if fraction < MIN_DECODED {
+                            return Err(Error::new(format!("only {:.0}% of the file is there", fraction * 100.0)));
+                        }
+                        if fraction < COMPLETE {
+                            a.decoded = fraction;
+                        }
+                    }
+                }
+                Ok(a)
+            }
             Err(e) if e.is_cancelled() => Err(e),
             // Apple's decoder refused it: try the portable one before giving up.
             Err(apple) => portable::analyze(path, cancel).map_err(|portable| {
@@ -306,6 +343,29 @@ pub mod tests {
         // Full scale, -30 dB, silence.
         assert_eq!(bin_waveform(&[1.0, 0.001, 0.0], 3), vec![255, 128, 0]);
         assert_eq!(bin_waveform(&[], 4), vec![0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn decoded_fraction_flags_truncated_files() {
+        assert_eq!(decoded_fraction(1000, Some(1000)).unwrap(), 1.0);
+        assert_eq!(decoded_fraction(980, Some(1000)).unwrap(), 1.0, "a VBR length estimate is close enough");
+        assert!((decoded_fraction(600, Some(1000)).unwrap() - 0.6).abs() < 1e-9);
+        assert!(decoded_fraction(400, Some(1000)).is_err());
+        assert_eq!(decoded_fraction(400, None).unwrap(), 1.0, "unknown length: can't tell");
+    }
+
+    #[test]
+    fn truncated_wav_is_reported_as_damaged() {
+        let dir = TempDir::new();
+        let p = tone(&dir, -12.0);
+        let mut bytes = std::fs::read(&p).unwrap();
+        // Keep the header (which still claims 5 seconds) and 70% of the audio.
+        bytes.truncate(44 + (bytes.len() - 44) * 7 / 10);
+        std::fs::write(&p, &bytes).unwrap();
+        let a = analyze(&p, &AtomicBool::new(false)).unwrap();
+        assert!((a.decoded - 0.7).abs() < 0.02, "decoded {}", a.decoded);
+        let portable = portable::analyze(&p, &AtomicBool::new(false)).unwrap();
+        assert!((portable.decoded - 0.7).abs() < 0.02, "portable decoded {}", portable.decoded);
     }
 
     #[test]

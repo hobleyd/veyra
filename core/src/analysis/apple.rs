@@ -180,12 +180,16 @@ pub fn analyze(path: &Path, cancel: &AtomicBool) -> Result<Analysis> {
         if status != 0 {
             // A damaged file: if most of it decoded, its loudness is known
             // well enough (playback will stop at the same place anyway).
-            if length > 0 && decoded as f64 >= super::MIN_DECODED * length as f64 {
+            // A damaged file: if enough of it decoded, its loudness is known
+            // well enough (playback stops at the same place anyway).
+            if length > 0 {
+                let fraction = super::decoded_fraction(decoded as u64, Some(length as u64))
+                    .map_err(|_| Error::new(format!("decoding failed at {:.0}% (OSStatus {status})", 100.0 * decoded as f64 / length as f64)))?;
                 let mut a = meter.finish()?;
-                a.decoded = decoded as f64 / length as f64;
+                a.decoded = fraction.min(super::COMPLETE - 1e-9);
                 return Ok(a);
             }
-            check(status, &format!("decoding at {:.0}%", 100.0 * decoded as f64 / length.max(1) as f64))?;
+            check(status, "decoding")?;
         }
         if frames == 0 {
             break;
@@ -193,5 +197,9 @@ pub fn analyze(path: &Path, cancel: &AtomicBool) -> Result<Analysis> {
         decoded += frames as i64;
         meter.push(&buf[..frames as usize * channels])?;
     }
-    meter.finish()
+    // A file can also just end early (truncated): compare with its length.
+    let fraction = super::decoded_fraction(decoded as u64, (length > 0).then_some(length as u64))?;
+    let mut a = meter.finish()?;
+    a.decoded = fraction;
+    Ok(a)
 }
