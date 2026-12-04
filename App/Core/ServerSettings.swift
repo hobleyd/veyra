@@ -14,6 +14,13 @@ struct ServerSettings: Equatable {
     var isComplete: Bool { !url.isEmpty && !username.isEmpty && !password.isEmpty }
 
     static func load() -> ServerSettings {
+        #if DEBUG
+        // For the simulator and tools/mock_airsonic.py:
+        //   SIMCTL_CHILD_VEYRA_DEBUG_SERVER=http://127.0.0.1:4041 xcrun simctl launch booted au.com.sharpblue.veyra
+        if let url = ProcessInfo.processInfo.environment["VEYRA_DEBUG_SERVER"] {
+            return ServerSettings(url: url, username: "mock", password: "mock")
+        }
+        #endif
         let d = UserDefaults.standard
         let username = d.string(forKey: "server.username") ?? ""
         return ServerSettings(

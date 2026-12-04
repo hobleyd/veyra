@@ -240,7 +240,12 @@ impl Db {
 
     pub fn items(&self, kind: Option<&str>) -> Result<Vec<Item>> {
         let mut st = self.conn.prepare(
-            "select i.id, i.kind, i.ref, i.name, i.subtitle, i.cover_art, i.added_at, i.synced_at, i.error,
+            "select i.id, i.kind, i.ref, i.name, i.subtitle,
+                    -- Smart lists have no cover of their own: use their first song's.
+                    coalesce(i.cover_art, (select s2.cover_art from item_songs x2 join songs s2 on s2.id = x2.song_id
+                                           where x2.item_id = i.id and s2.cover_art is not null
+                                           order by x2.position limit 1)),
+                    i.added_at, i.synced_at, i.error,
                     count(x.song_id), count(s.local_file), coalesce(sum(s.local_bytes), 0)
              from items i
              left join item_songs x on x.item_id = i.id

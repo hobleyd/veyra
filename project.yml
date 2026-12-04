@@ -2,7 +2,7 @@ name: Veyra
 options:
   bundleIdPrefix: au.com.sharpblue
   deploymentTarget:
-    iOS: "26.0"
+    iOS: "26.1"
   createIntermediateGroups: true
 settings:
   base:

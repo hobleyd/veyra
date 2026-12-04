@@ -2,7 +2,14 @@ import SwiftUI
 
 struct RootView: View {
     @ObservedObject private var player = Player.shared
-    @State private var tab = ServerSettings.load().isComplete ? 0 : 3
+    @State private var tab = RootView.initialTab
+
+    private static var initialTab: Int {
+        #if DEBUG
+        if let t = ProcessInfo.processInfo.environment["VEYRA_DEBUG_TAB"].flatMap(Int.init) { return t }
+        #endif
+        return ServerSettings.load().isComplete ? 0 : 3
+    }
     @State private var showNowPlaying = false
 
     var body: some View {
@@ -20,10 +27,8 @@ struct RootView: View {
                 NavigationStack { SettingsView() }
             }
         }
-        .tabViewBottomAccessory {
-            if player.current != nil {
-                MiniPlayer().onTapGesture { showNowPlaying = true }
-            }
+        .tabViewBottomAccessory(isEnabled: player.current != nil) {
+            MiniPlayer().onTapGesture { showNowPlaying = true }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
         .sheet(isPresented: $showNowPlaying) {
