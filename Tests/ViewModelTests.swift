@@ -174,6 +174,12 @@ final class SyncScreenModelTests: XCTestCase {
         XCTAssertEqual(SyncScreenModel.detail(.make(id: 1, kind: "playlist", ref: "p", error: "boom")), "Playlist · boom")
     }
 
+    func testDescribesDamage() {
+        let song = Song(id: "s", title: "S")
+        XCTAssertEqual(SyncScreenModel.damage(DamagedSong(song: song, decoded: 0.55)), "Only the first 55% plays")
+        XCTAssertEqual(SyncScreenModel.damage(DamagedSong(song: song, decoded: 0)), "Won't play at all")
+    }
+
     func testRemoveAllReloads() async {
         let fake = FakeMusicService()
         fake.syncItemsResult = [.make(id: 1, ref: "a")]
@@ -185,5 +191,31 @@ final class SyncScreenModelTests: XCTestCase {
         await model.removeAll()
         XCTAssertTrue(fake.calls.contains("removeAllDownloads"))
         XCTAssertTrue(model.items.isEmpty)
+    }
+}
+
+final class WaveformScalingTests: XCTestCase {
+    private func level(_ db: Double) -> UInt8 { UInt8(((db + 60) / 60 * 255).rounded()) }
+
+    func testLoudestSliceIsFullHeightAndQuietEndNearTheBottom() {
+        // A compressed master: everything within 6 dB. The minimum 9 dB range
+        // still spreads it out.
+        let wave = (0..<100).map { level(-12 + 6 * Double($0 % 2)) }
+        let h = WaveformScrubber.heights(wave)
+        XCTAssertEqual(h.max()!, 1, accuracy: 1e-9)
+        XCTAssertEqual(h.min()!, 1 - 6.0 / 9.0, accuracy: 0.02)
+    }
+
+    func testDynamicSongsUseAtMost30Decibels() {
+        var wave = [UInt8](repeating: level(-10), count: 90)
+        wave += [UInt8](repeating: level(-55), count: 10)   // a long, very quiet intro
+        let h = WaveformScrubber.heights(wave)
+        XCTAssertEqual(h.last!, 0.04, accuracy: 1e-9, "45 dB down is clamped to the floor")
+        XCTAssertEqual(h.first!, 1, accuracy: 1e-9)
+    }
+
+    func testSilenceAndEmpty() {
+        XCTAssertEqual(WaveformScrubber.heights([0, 0]), [0.04, 0.04])
+        XCTAssertTrue(WaveformScrubber.heights([]).isEmpty)
     }
 }

@@ -39,8 +39,21 @@ pub(super) fn handle(core: &Core, method: &str, args: &Value) -> Option<Result<V
             json!({ "songs": songs, "bytes": bytes, "pending": pending })
         }),
         "remove_all_downloads" => remove_all(core),
+        "damaged_songs" => damaged(core),
         _ => return None,
     })
+}
+
+/// Songs whose files are damaged (on the server too: they were downloaded
+/// as they are), with how much of each can be played.
+fn damaged(core: &Core) -> Result<Value> {
+    let songs = core.db().damaged_songs()?;
+    Ok(Value::Array(
+        songs
+            .iter()
+            .map(|(s, decoded)| json!({ "song": core.song_out(&s.song, Some(s)), "decoded": decoded }))
+            .collect(),
+    ))
 }
 
 fn remove_all(core: &Core) -> Result<Value> {

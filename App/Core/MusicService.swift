@@ -44,6 +44,7 @@ protocol MusicService: Sendable {
     func librarySongs() async throws -> [Song]
     func storage() async throws -> Storage
     func removeAllDownloads() async throws
+    func damagedSongs() async throws -> [DamagedSong]
 
     // Playback
     func scrobble(songId: String, timeMs: Int) async throws -> Bool
@@ -120,6 +121,7 @@ struct EngineMusicService: MusicService {
     func librarySongs() async throws -> [Song] { try await call("lib_songs") }
     func storage() async throws -> Storage { try await call("storage") }
     func removeAllDownloads() async throws { try await run("remove_all_downloads") }
+    func damagedSongs() async throws -> [DamagedSong] { try await call("damaged_songs") }
 
     func scrobble(songId: String, timeMs: Int) async throws -> Bool {
         try await call("scrobble", ["id": songId, "time": timeMs])

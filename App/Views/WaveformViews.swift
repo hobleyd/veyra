@@ -43,9 +43,24 @@ struct WaveformScrubber: View {
         return min(1, max(0, Double(x / width)))
     }
 
+    /// Bar heights (0...1) for a waveform of levels (0-255 = -60...0 dBFS),
+    /// scaled to the song's own range: its loudest slice is full height and
+    /// its quiet end (the 5th percentile, at least 9 and at most 30 dB below)
+    /// near the bottom. So a heavily compressed modern master still shows its
+    /// verses and choruses, and a dynamic one isn't all spikes.
+    static func heights(_ waveform: [UInt8]) -> [Double] {
+        let levels = waveform.map { Double($0) * 60 / 255 - 60 }
+        let audible = levels.filter { $0 > -60 }.sorted()
+        guard let top = audible.last else { return waveform.map { _ in 0.04 } }
+        let quiet = audible[audible.count / 20]
+        let range = min(30, max(9, top - quiet))
+        return levels.map { min(1, max(0.04, 1 + ($0 - top) / range)) }
+    }
+
     /// Bars, mirrored about the middle, every bin rounded.
     static func draw(_ waveform: [UInt8], progress: Double, in size: CGSize, context: inout GraphicsContext) {
         guard !waveform.isEmpty, size.width > 0 else { return }
+        let scaled = heights(waveform)
         // About one bar per 3 points, each bar the peak of the bins it covers.
         let bars = max(1, min(waveform.count, Int(size.width / 3)))
         let barWidth = size.width / CGFloat(bars)
@@ -55,8 +70,8 @@ struct WaveformScrubber: View {
         for b in 0..<bars {
             let start = b * waveform.count / bars
             let end = max(start + 1, (b + 1) * waveform.count / bars)
-            let peak = waveform[start..<min(end, waveform.count)].max() ?? 0
-            let h = max(2, CGFloat(peak) / 255 * size.height)
+            let level = scaled[start..<min(end, scaled.count)].max() ?? 0
+            let h = max(2, CGFloat(level) * size.height)
             let rect = CGRect(x: CGFloat(b) * barWidth + barWidth * 0.15, y: mid - h / 2,
                               width: barWidth * 0.7, height: h)
             let bar = Path(roundedRect: rect, cornerRadius: barWidth * 0.35)

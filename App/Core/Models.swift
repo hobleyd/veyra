@@ -201,6 +201,14 @@ struct CycleOrder: Codable, Equatable {
     var newCycle: Bool
 }
 
+/// A downloaded song whose file is damaged, and how much of it plays.
+struct DamagedSong: Codable, Identifiable {
+    var song: Song
+    /// 0...1
+    var decoded: Double
+    var id: String { song.id }
+}
+
 /// A downloaded song's measured loudness and waveform.
 struct SongAnalysis: Codable, Equatable {
     var gainDb: Double

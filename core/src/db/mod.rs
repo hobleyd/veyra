@@ -88,6 +88,17 @@ create table play_cycles(
 );
 create table cycle_last(collection text primary key, song_id text not null);
 "#,
+    // 3: how much of a damaged file could be decoded (null: all of it).
+    r#"
+alter table songs add column decoded real;
+-- Retry songs that failed under the stricter rule before this.
+update songs set analyzed = null where analyzed = 0;
+"#,
+    // 4: waveforms are now the level (dB RMS) of each slice, not its peak:
+    // measure again.
+    r#"
+update songs set analyzed = null, waveform = null where analyzed is not null;
+"#,
 ];
 
 /// Smart lists every new library starts with. Genre ones depend on how the

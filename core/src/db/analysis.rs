@@ -32,8 +32,8 @@ impl Db {
         // "no gain" anyway.
         let loudness = if a.loudness.is_finite() { a.loudness } else { -70.0 };
         self.conn.execute(
-            "update songs set loudness = ?, peak = ?, gain_db = ?, waveform = ?, analyzed = 1 where id = ?",
-            params![loudness, a.peak, a.gain_db, a.waveform, id],
+            "update songs set loudness = ?, peak = ?, gain_db = ?, waveform = ?, analyzed = 1, decoded = ? where id = ?",
+            params![loudness, a.peak, a.gain_db, a.waveform, (a.decoded < 0.99).then_some(a.decoded), id],
         )?;
         Ok(())
     }
@@ -41,8 +41,20 @@ impl Db {
     /// Records that a song couldn't be analysed, so it isn't tried again at
     /// every sync (only once its file is downloaded again).
     pub fn set_analysis_failed(&self, id: &str) -> Result<()> {
-        self.conn.execute("update songs set analyzed = 0 where id = ?", [id])?;
+        self.conn.execute("update songs set analyzed = 0, decoded = 0 where id = ?", [id])?;
         Ok(())
+    }
+
+    /// Downloaded songs whose files are damaged, with how much of each
+    /// decodes (0 = none), worst first.
+    pub fn damaged_songs(&self) -> Result<Vec<(crate::db::LocalSong, f64)>> {
+        let mut st = self.conn.prepare(&format!(
+            "select {}, s.decoded from songs s where s.local_file is not null and s.decoded is not null
+             order by s.decoded, s.artist collate nocase",
+            super::SONG_COLS
+        ))?;
+        let rows = st.query_map([], |r| Ok((super::song_row(r)?, r.get::<_, f64>(18)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn analysis(&self, id: &str) -> Result<Option<SongAnalysis>> {

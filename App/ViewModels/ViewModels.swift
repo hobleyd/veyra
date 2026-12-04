@@ -77,6 +77,8 @@ final class SettingsModel: ObservableObject {
 final class SyncScreenModel: ObservableObject {
     @Published private(set) var items: [SyncItem] = []
     @Published private(set) var storage: Storage?
+    /// Songs whose files are damaged (on the server as well as here).
+    @Published private(set) var damaged: [DamagedSong] = []
 
     private let service: MusicService
 
@@ -87,11 +89,17 @@ final class SyncScreenModel: ObservableObject {
     func reload() async {
         if let items = try? await service.syncItems(kind: nil) { self.items = items }
         storage = try? await service.storage()
+        damaged = (try? await service.damagedSongs()) ?? []
     }
 
     func removeAll() async {
         try? await service.removeAllDownloads()
         await reload()
+    }
+
+    /// "Stops at about 55%" / "Won't play".
+    static func damage(_ d: DamagedSong) -> String {
+        d.decoded <= 0 ? "Won't play at all" : "Only the first \(Int(d.decoded * 100))% plays"
     }
 
     /// "Album · 12 of 20 · 310 MB", or the problem if the last sync had one.

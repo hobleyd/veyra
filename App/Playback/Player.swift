@@ -50,6 +50,12 @@ final class Player: ObservableObject {
     private var lastSave = Date.distantPast
     /// Bumped by every load, so a slow one finishing late can't take over.
     private var loadToken = 0
+    /// Bumped whenever a new queue starts, so an async rebuild of an older
+    /// one (restoring at launch, toggling shuffle) can't replace it.
+    private var queueGeneration = 0
+    /// Set once levelling is changed here, so the saved setting (loaded
+    /// asynchronously at launch) doesn't overwrite it.
+    private var levellingChanged = false
 
     init(service: MusicService) {
         self.service = service
@@ -58,7 +64,8 @@ final class Player: ObservableObject {
         setUpRemoteCommands()
         restore()
         Task {
-            if let on = try? await service.settings().levelling { applyLevelling(on) }
+            // Unless the listener changed it meanwhile: theirs is newer.
+            if let on = try? await service.settings().levelling, !levellingChanged { applyLevelling(on) }
         }
     }
 
@@ -68,6 +75,7 @@ final class Player: ObservableObject {
     /// listener tapped, if any: for a cycle it plays first and the rest of
     /// the cycle follows.
     func play(_ songs: [Song], startAt: Int? = nil, from source: PlaySource) {
+        queueGeneration += 1
         let playable = songs.filter { $0.playbackURL != nil }
         guard !playable.isEmpty else {
             lastError = "Nothing here can be played offline yet. Sync it first."
@@ -82,7 +90,8 @@ final class Player: ObservableObject {
             begin()
         case .cycle(let key):
             let start = startAt.flatMap { songs.indices.contains($0) ? songs[$0].id : nil }
-            Task { await startCycle(key, pool: playable, start: start) }
+            let generation = queueGeneration
+            Task { await startCycle(key, pool: playable, start: start, generation: generation) }
         }
     }
 
@@ -92,12 +101,14 @@ final class Player: ObservableObject {
     }
 
     /// Asks the engine for the rest of the cycle and plays it.
-    private func startCycle(_ key: String, pool: [Song], start: String?) async {
+    private func startCycle(_ key: String, pool: [Song], start: String?, generation: Int) async {
         do {
             let order = try await service.cycleOrder(collection: key, songIds: pool.map(\.id), start: start)
+            guard generation == queueGeneration else { return }
             guard state.startCycle(key, pool: pool, order: songs(order.order, from: pool)) else { return }
             begin()
         } catch {
+            guard generation == queueGeneration else { return }
             // The engine couldn't help: a plain shuffle is the next best thing.
             state.replace(with: pool, startAt: pool.firstIndex { $0.id == start } ?? 0, shuffled: true)
             begin()
@@ -157,8 +168,10 @@ final class Player: ObservableObject {
         } else if let key = state.cycleKey {
             // A cycle has played out: on to the next one.
             let pool = state.pool
+            let generation = queueGeneration
             Task {
                 let order = try? await service.cycleOrder(collection: key, songIds: pool.map(\.id), start: nil)
+                guard generation == queueGeneration else { return }
                 state.continueCycle(order: songs(order?.order ?? [], from: pool))
                 if state.index == 0, order?.order.isEmpty == false { load(play: true) } else { stopAtEnd() }
             }
@@ -202,8 +215,10 @@ final class Player: ObservableObject {
         if case .cycle(let key) = state.source, on, !state.shuffle {
             let pool = state.pool
             let start = current?.id
+            let generation = queueGeneration
             Task {
-                guard let order = try? await service.cycleOrder(collection: key, songIds: pool.map(\.id), start: start)
+                guard let order = try? await service.cycleOrder(collection: key, songIds: pool.map(\.id), start: start),
+                      generation == queueGeneration
                 else { return }
                 state.startCycle(key, pool: pool, order: songs(order.order, from: pool))
                 publishModes()
@@ -249,6 +264,7 @@ final class Player: ObservableObject {
 
     func stop() {
         loadToken += 1
+        queueGeneration += 1
         player.replaceCurrentItem(with: nil)
         state.clear()
         isPlaying = false
@@ -262,6 +278,7 @@ final class Player: ObservableObject {
     // MARK: - Levelling
 
     func setLevelling(_ on: Bool) {
+        levellingChanged = true
         applyLevelling(on)
         Task { try? await service.setLevelling(on) }
     }
@@ -413,8 +430,10 @@ final class Player: ObservableObject {
         if let key = state.cycleKey {
             let pool = state.pool
             let start = current?.id
+            let generation = queueGeneration
             Task {
-                guard let order = try? await service.cycleOrder(collection: key, songIds: pool.map(\.id), start: start)
+                guard let order = try? await service.cycleOrder(collection: key, songIds: pool.map(\.id), start: start),
+                      generation == queueGeneration
                 else { return }
                 let resumeAt = elapsed
                 state.startCycle(key, pool: pool, order: songs(order.order, from: pool))

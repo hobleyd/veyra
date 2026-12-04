@@ -180,8 +180,10 @@ pub fn analyze(path: &Path, cancel: &AtomicBool) -> Result<Analysis> {
         if status != 0 {
             // A damaged file: if most of it decoded, its loudness is known
             // well enough (playback will stop at the same place anyway).
-            if length > 0 && decoded * 4 >= length * 3 {
-                break;
+            if length > 0 && decoded as f64 >= super::MIN_DECODED * length as f64 {
+                let mut a = meter.finish()?;
+                a.decoded = decoded as f64 / length as f64;
+                return Ok(a);
             }
             check(status, &format!("decoding at {:.0}%", 100.0 * decoded as f64 / length.max(1) as f64))?;
         }

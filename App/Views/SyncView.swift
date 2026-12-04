@@ -64,6 +64,22 @@ struct SyncView: View {
                 }
             }
 
+            if !model.damaged.isEmpty {
+                Section {
+                    ForEach(model.damaged) { d in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(d.song.title).lineLimit(1)
+                            Text([d.song.artist, SyncScreenModel.damage(d)].compactMap { $0 }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                } header: {
+                    Text("Damaged files")
+                } footer: {
+                    Text("These files are damaged on your server (Veyra downloads them exactly as they are), so they stop or skip part way through. Replacing them on the server fixes them here at the next sync.")
+                }
+            }
+
             Section {
                 Toggle("Sync when Veyra opens", isOn: Binding(get: { sync.autoSync }, set: { sync.autoSync = $0 }))
                 if sync.autoSync {

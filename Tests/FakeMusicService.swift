@@ -64,6 +64,8 @@ final class FakeMusicService: MusicService, @unchecked Sendable {
     func librarySongs() async throws -> [Song] { [] }
     func storage() async throws -> Storage { Storage(songs: 3, bytes: 300, pending: 0) }
     func removeAllDownloads() async throws { record("removeAllDownloads") }
+    var damaged: [DamagedSong] = []
+    func damagedSongs() async throws -> [DamagedSong] { damaged }
 
     func scrobble(songId: String, timeMs: Int) async throws -> Bool { true }
     func cycleOrder(collection: String, songIds: [String], start: String?) async throws -> CycleOrder { cycle }

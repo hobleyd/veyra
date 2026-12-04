@@ -12,8 +12,12 @@
 //! music. So a very dynamic, very quiet song can still end up a little under
 //! the target, but never distorted.
 //!
-//! The same pass records a waveform overview (the loudest sample in each of
-//! [`WAVEFORM_BINS`] slices) for the Now Playing scrubber.
+//! The same pass records a waveform overview for the Now Playing scrubber:
+//! the loudness (RMS, in dBFS) of each of [`WAVEFORM_BINS`] slices. Peaks
+//! would be useless: a modern master peaks at full scale almost everywhere,
+//! which draws as a flat bar. The values are absolute; the app scales them
+//! to each song's own range when drawing, so how it looks can change without
+//! measuring every song again.
 //!
 //! Decoding: on Apple platforms with Apple's own decoders (`apple`), so the
 //! measurement is of exactly what AVPlayer plays, in every format it plays;
@@ -41,6 +45,8 @@ pub const LIMITER_RANGE_DB: f64 = 6.0;
 pub const MAX_BOOST_DB: f64 = 12.0;
 pub const MAX_CUT_DB: f64 = -24.0;
 pub const WAVEFORM_BINS: usize = 240;
+/// The waveform's floor: slices this quiet or quieter (dBFS RMS) are 0.
+pub const WAVEFORM_FLOOR_DB: f32 = -60.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Analysis {
@@ -50,11 +56,17 @@ pub struct Analysis {
     pub peak: f64,
     /// The gain to play it at (dB).
     pub gain_db: f64,
-    /// [`WAVEFORM_BINS`] values 0-255: each slice's peak, on a scale that
-    /// shows quiet passages (square root of the linear peak).
+    /// [`WAVEFORM_BINS`] values 0-255: each slice's RMS level, linear in dB
+    /// from [`WAVEFORM_FLOOR_DB`] (0) to 0 dBFS (255).
     pub waveform: Vec<u8>,
     pub seconds: f64,
+    /// How much of the file decoded (1.0 = all). Less means the file is
+    /// damaged: playback will stop or skip at the same place.
+    pub decoded: f64,
 }
+
+/// A damaged file is still measured if at least this much of it decodes.
+pub const MIN_DECODED: f64 = 0.5;
 
 /// The gain that brings `loudness` to the target, with the true peak at most
 /// [`LIMITER_RANGE_DB`] over the ceiling (for the limiter to catch).
@@ -71,7 +83,8 @@ pub fn track_gain_db(loudness: f64, peak: f64) -> f64 {
     gain.clamp(MAX_CUT_DB, MAX_BOOST_DB)
 }
 
-/// Shrinks per-block peaks to exactly `bins` values.
+/// Shrinks per-block energies (mean square) to exactly `bins` levels, each
+/// 0-255 for [`WAVEFORM_FLOOR_DB`]..0 dBFS.
 fn bin_waveform(blocks: &[f32], bins: usize) -> Vec<u8> {
     if blocks.is_empty() {
         return vec![0; bins];
@@ -80,8 +93,9 @@ fn bin_waveform(blocks: &[f32], bins: usize) -> Vec<u8> {
         .map(|i| {
             let start = (i * blocks.len() / bins).min(blocks.len() - 1);
             let end = ((i + 1) * blocks.len() / bins).max(start + 1).min(blocks.len());
-            let peak = blocks[start..end].iter().cloned().fold(0.0f32, f32::max);
-            (peak.clamp(0.0, 1.0).sqrt() * 255.0).round() as u8
+            let energy = blocks[start..end].iter().sum::<f32>() / (end - start) as f32;
+            let db = if energy > 0.0 { 10.0 * energy.log10() } else { WAVEFORM_FLOOR_DB };
+            ((db.clamp(WAVEFORM_FLOOR_DB, 0.0) - WAVEFORM_FLOOR_DB) / -WAVEFORM_FLOOR_DB * 255.0).round() as u8
         })
         .collect()
 }
@@ -91,10 +105,10 @@ pub struct Meter {
     meter: ebur128::EbuR128,
     channels: usize,
     rate: u32,
-    /// Peaks of 50 ms blocks, binned at the end (the length isn't always
-    /// known up front).
+    /// Energy (mean square) of 50 ms blocks, binned at the end (the length
+    /// isn't always known up front).
     blocks: Vec<f32>,
-    block_peak: f32,
+    block_energy: f32,
     block_fill: usize,
     block_len: usize,
     frames: u64,
@@ -112,7 +126,7 @@ impl Meter {
             channels,
             rate,
             blocks: Vec::new(),
-            block_peak: 0.0,
+            block_energy: 0.0,
             block_fill: 0,
             block_len: (rate as usize / 20).max(1),
             frames: 0,
@@ -131,14 +145,13 @@ impl Meter {
     pub fn push(&mut self, samples: &[f32]) -> Result<()> {
         let samples = &samples[..samples.len() - samples.len() % self.channels];
         self.meter.add_frames_f32(samples).map_err(|e| Error::new(format!("can't measure loudness: {e:?}")))?;
+        let per_frame = 1.0 / self.channels as f32;
         for frame in samples.chunks_exact(self.channels) {
-            for s in frame {
-                self.block_peak = self.block_peak.max(s.abs());
-            }
+            self.block_energy += frame.iter().map(|s| s * s).sum::<f32>() * per_frame;
             self.block_fill += 1;
             if self.block_fill == self.block_len {
-                self.blocks.push(self.block_peak);
-                self.block_peak = 0.0;
+                self.blocks.push(self.block_energy / self.block_len as f32);
+                self.block_energy = 0.0;
                 self.block_fill = 0;
             }
         }
@@ -151,7 +164,7 @@ impl Meter {
             return Err(Error::new("no audio could be decoded"));
         }
         if self.block_fill > 0 {
-            self.blocks.push(self.block_peak);
+            self.blocks.push(self.block_energy / self.block_fill as f32);
         }
         let loudness = self.meter.loudness_global().unwrap_or(f64::NEG_INFINITY);
         let peak = (0..self.channels as u32).filter_map(|c| self.meter.true_peak(c).ok()).fold(0.0f64, f64::max);
@@ -161,6 +174,7 @@ impl Meter {
             gain_db: track_gain_db(loudness, peak),
             waveform: bin_waveform(&self.blocks, WAVEFORM_BINS),
             seconds: self.frames as f64 / self.rate as f64,
+            decoded: 1.0,
         })
     }
 }
@@ -282,13 +296,16 @@ pub mod tests {
     }
 
     #[test]
-    fn waveform_has_fixed_size_and_follows_level() {
+    fn waveform_records_the_level_of_each_slice() {
+        // A sine peaking at -6 dBFS has an RMS of -9 dBFS: 51 dB above the
+        // -60 floor, so 51/60 of 255.
         let a = measure(-6.0);
         assert_eq!(a.waveform.len(), WAVEFORM_BINS);
-        let expected = (10f64.powf(-6.0 / 20.0).sqrt() * 255.0) as i32;
-        assert!(a.waveform.iter().all(|&v| (v as i32 - expected).abs() <= 2), "{:?}", &a.waveform[..4]);
+        let expected = ((60.0 - 9.03) / 60.0 * 255.0) as i32;
+        assert!(a.waveform.iter().all(|&v| (v as i32 - expected).abs() <= 1), "{:?} vs {expected}", &a.waveform[..4]);
+        // Full scale, -30 dB, silence.
+        assert_eq!(bin_waveform(&[1.0, 0.001, 0.0], 3), vec![255, 128, 0]);
         assert_eq!(bin_waveform(&[], 4), vec![0, 0, 0, 0]);
-        assert_eq!(bin_waveform(&[1.0, 0.0], 4), vec![255, 255, 0, 0]);
     }
 
     #[test]

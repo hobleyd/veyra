@@ -23,7 +23,7 @@ impl Db {
             "update songs set local_file = ?, local_bytes = ?, downloaded_at = ?,
                  content_type = coalesce(?, content_type),
                  -- A new file needs measuring again.
-                 analyzed = null, loudness = null, peak = null, gain_db = null, waveform = null
+                 analyzed = null, loudness = null, peak = null, gain_db = null, waveform = null, decoded = null
              where id = ?",
             params![local_file, bytes, now(), content_type, id],
         )?;

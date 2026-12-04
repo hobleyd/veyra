@@ -74,8 +74,11 @@ pub fn analyze(path: &Path, cancel: &AtomicBool) -> Result<Analysis> {
         buf.copy_to_slice_interleaved(&mut samples);
         m.push(&samples)?;
     }
-    if packets > 0 && failed * 10 > packets {
+    let decoded = if packets > 0 { 1.0 - failed as f64 / packets as f64 } else { 1.0 };
+    if decoded < super::MIN_DECODED {
         return Err(Error::new(format!("{failed} of {packets} packets wouldn't decode")));
     }
-    meter.ok_or_else(|| Error::new("no audio could be decoded"))?.finish()
+    let mut a = meter.ok_or_else(|| Error::new("no audio could be decoded"))?.finish()?;
+    a.decoded = decoded;
+    Ok(a)
 }

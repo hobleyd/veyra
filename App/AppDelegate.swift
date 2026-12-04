@@ -26,7 +26,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         if let what = ProcessInfo.processInfo.environment["VEYRA_DEBUG_PLAY"] {
             let music = EngineMusicService.shared
             Task { @MainActor in
-                if what.hasPrefix("album:") {
+                if ProcessInfo.processInfo.environment["VEYRA_DEBUG_LEVELLING"] == "0" { Player.shared.setLevelling(false) }
+                if ProcessInfo.processInfo.environment["VEYRA_DEBUG_LEVELLING"] == "1" { Player.shared.setLevelling(true) }
+                if what.hasPrefix("song:") {
+                    let id = String(what.dropFirst(5))
+                    if let song = try? await music.librarySongs().first(where: { $0.id == id }) {
+                        Player.shared.play([song], from: .album)
+                    }
+                } else if what.hasPrefix("album:") {
                     if let a = try? await music.album(id: String(what.dropFirst(6))) { Player.shared.play(a.songs, from: .album) }
                 } else if let songs = try? await music.librarySongs() {
                     Player.shared.play(songs, from: .cycle(Collection.library))

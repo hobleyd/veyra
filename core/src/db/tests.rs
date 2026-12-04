@@ -112,6 +112,7 @@ fn analysis_is_stored_and_reset_by_a_new_download() {
         gain_db: -6.5,
         waveform: vec![1, 2, 3],
         seconds: 200.0,
+        decoded: 1.0,
     };
     db.set_analysis("1", &result).unwrap();
     db.set_analysis_failed("2").unwrap();
@@ -143,4 +144,26 @@ fn cycles_remember_plays_and_are_forgotten_with_their_item() {
     assert!(db.cycle_played("playlist:p1").unwrap().is_empty());
     assert!(db.cycle_last("playlist:p1").unwrap().is_none());
     assert_eq!(db.cycle_played("smart:3").unwrap().len(), 1, "other collections untouched");
+}
+
+#[test]
+fn damaged_files_are_listed_worst_first() {
+    let mut db = Db::memory().unwrap();
+    let a = db.add_item("album", "al-x", "X", None, None).unwrap();
+    db.set_item_songs(a, &[song("1", "x"), song("2", "x"), song("3", "x")]).unwrap();
+    for id in ["1", "2", "3"] {
+        db.mark_downloaded(id, &format!("music/{id}.m4a"), 10, None).unwrap();
+    }
+    let partial = crate::analysis::Analysis {
+        loudness: -12.0, peak: 0.9, gain_db: -4.0, waveform: vec![], seconds: 100.0, decoded: 0.55,
+    };
+    db.set_analysis("1", &partial).unwrap();
+    db.set_analysis_failed("2").unwrap();
+    db.set_analysis("3", &crate::analysis::Analysis { decoded: 1.0, ..partial.clone() }).unwrap();
+    let damaged: Vec<(String, f64)> = db.damaged_songs().unwrap().into_iter().map(|(s, d)| (s.song.id, d)).collect();
+    assert_eq!(damaged, vec![("2".to_string(), 0.0), ("1".to_string(), 0.55)]);
+    assert!(db.analysis("1").unwrap().is_some(), "a mostly readable file is still levelled");
+    // A fresh download clears the mark.
+    db.mark_downloaded("1", "music/1.m4a", 10, None).unwrap();
+    assert_eq!(db.damaged_songs().unwrap().len(), 1);
 }
