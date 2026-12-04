@@ -1,0 +1,20 @@
+//! Engine for Veyra, an iOS music player for an AirSonic (Subsonic) server.
+//!
+//! - `subsonic`: the server's REST API
+//! - `smart`: smart lists (decades, genres, recently added…)
+//! - `db`: the phone's library and what is set to sync
+//! - `sync`: downloads and clean-up
+//! - `api` + `ffi`: what the Swift app calls
+
+pub mod api;
+pub mod db;
+pub mod error;
+pub mod ffi;
+pub mod model;
+pub mod smart;
+pub mod subsonic;
+pub mod sync;
+pub mod transport;
+
+#[cfg(test)]
+pub mod testing;

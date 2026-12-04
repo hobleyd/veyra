@@ -1,0 +1,108 @@
+//! HTTP, behind a trait so the client, smart lists and sync can be tested
+//! without a server.
+
+use crate::error::{Error, Result};
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+pub trait Transport: Send + Sync {
+    /// The whole body of a GET.
+    fn get(&self, url: &str) -> Result<Vec<u8>>;
+
+    /// Streams a GET into `dest`, calling `progress` with the bytes written so
+    /// far, and stopping with [`Error::cancelled`] once `cancel` is set.
+    /// Returns the response's Content-Type, if it sent one.
+    fn download(
+        &self,
+        url: &str,
+        dest: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<Option<String>>;
+}
+
+pub struct HttpTransport {
+    agent: ureq::Agent,
+}
+
+impl HttpTransport {
+    pub fn new() -> Self {
+        let config = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_recv_response(Some(Duration::from_secs(90)))
+            // A stalled transfer gives up instead of hanging a sync forever.
+            .timeout_recv_body(Some(Duration::from_secs(600)))
+            .user_agent(concat!("Veyra/", env!("CARGO_PKG_VERSION")))
+            .build();
+        HttpTransport { agent: config.into() }
+    }
+}
+
+impl Default for HttpTransport {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn http_error(e: ureq::Error) -> Error {
+    match e {
+        ureq::Error::StatusCode(code) => Error::new(format!("the server answered HTTP {code}")),
+        other => Error::new(format!("couldn't reach the server: {other}")),
+    }
+}
+
+impl Transport for HttpTransport {
+    fn get(&self, url: &str) -> Result<Vec<u8>> {
+        let mut resp = self.agent.get(url).call().map_err(http_error)?;
+        resp.body_mut()
+            .with_config()
+            .limit(512 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(http_error)
+    }
+
+    fn download(
+        &self,
+        url: &str,
+        dest: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<Option<String>> {
+        let mut resp = self.agent.get(url).call().map_err(http_error)?;
+        let content_type = resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.split(';').next().unwrap_or(s).trim().to_ascii_lowercase());
+        // Subsonic reports errors on binary calls as a 200 with an XML or JSON
+        // body instead of the file.
+        if let Some(ct) = &content_type {
+            if ct.contains("xml") || ct.contains("json") {
+                let body = resp.body_mut().read_to_string().unwrap_or_default();
+                return Err(crate::subsonic::error_in_body(&body)
+                    .unwrap_or_else(|| Error::new("the server sent an error instead of the file")));
+            }
+        }
+        let mut reader = resp.body_mut().with_config().limit(u64::MAX).reader();
+        let mut file = File::create(dest)?;
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut written = 0u64;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Error::cancelled());
+            }
+            let n = reader.read(&mut buf).map_err(|e| Error::new(format!("download interrupted: {e}")))?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n])?;
+            written += n as u64;
+            progress(written);
+        }
+        file.sync_all()?;
+        Ok(content_type)
+    }
+}
