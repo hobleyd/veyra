@@ -174,6 +174,7 @@ struct SyncStatus: Codable, Equatable {
         case "checking": "Checking the server"
         case "downloading": "Downloading \(min(done + 1, total)) of \(total)"
         case "covers": "Fetching cover art"
+        case "analyzing": "Measuring loudness \(min(done + 1, total)) of \(total)"
         case "cleaning": "Tidying up"
         default: "Idle"
         }
@@ -190,7 +191,23 @@ struct EngineSettings: Codable {
     var url: String?
     var username: String?
     var maxBitrate: Int
+    var levelling: Bool
     var configured: Bool
+}
+
+/// The rest of a collection's shuffle cycle (song ids, in playing order).
+struct CycleOrder: Codable, Equatable {
+    var order: [String]
+    var newCycle: Bool
+}
+
+/// A downloaded song's measured loudness and waveform.
+struct SongAnalysis: Codable, Equatable {
+    var gainDb: Double
+    var loudness: Double
+    var peak: Double
+    /// Peaks of equal slices of the song, 0-255.
+    var waveform: [UInt8]
 }
 
 struct ArtistDetail: Codable {

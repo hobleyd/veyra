@@ -164,3 +164,63 @@ final class PlayQueueTests: XCTestCase {
         XCTAssertTrue(back.isValid)
     }
 }
+
+final class PlayQueueCycleTests: XCTestCase {
+    private var rng = Seeded(state: 7)
+
+    func testCycleQueuePlaysTheEnginesOrderAndKeepsThePool() {
+        var q = PlayQueue()
+        let pool = songs("a", "b", "c", "d")
+        XCTAssertTrue(q.startCycle("playlist:p1", pool: pool, order: songs("c", "a")))
+        XCTAssertEqual(q.cycleKey, "playlist:p1")
+        XCTAssertEqual(ids(q), ["c", "a"])
+        XCTAssertEqual(q.pool.map(\.id), ["a", "b", "c", "d"])
+        XCTAssertTrue(q.shuffle, "a cycle shows as shuffled")
+    }
+
+    func testTheEndOfACycleIsLeftToTheEngineEvenWhenRepeatingAll() {
+        var q = PlayQueue()
+        q.startCycle("smart:3", pool: songs("a", "b"), order: songs("b", "a"))
+        q.repeatMode = .all
+        XCTAssertTrue(q.advance())
+        XCTAssertFalse(q.advance(), "the player asks the engine for the next cycle")
+        q.continueCycle(order: songs("a", "b"))
+        XCTAssertEqual(q.index, 0)
+        XCTAssertEqual(q.current?.id, "a")
+    }
+
+    func testShuffleOffLeavesTheCycleForTheCollectionsOwnOrder() {
+        var q = PlayQueue()
+        q.startCycle("artist:x", pool: songs("a", "b", "c", "d"), order: songs("c", "a", "d"))
+        q.setShuffle(false, using: &rng)
+        XCTAssertNil(q.cycleKey)
+        XCTAssertEqual(ids(q), ["a", "b", "c", "d"])
+        XCTAssertEqual(q.current?.id, "c", "keeps playing the same song")
+    }
+
+    func testOtherSourcesAreNotCycles() {
+        var q = PlayQueue()
+        q.replace(with: songs("a", "b"), shuffled: true, using: &rng)
+        XCTAssertEqual(q.source, .once)
+        XCTAssertNil(q.cycleKey)
+        q.replace(with: songs("a", "b"))
+        XCTAssertEqual(q.source, .album)
+    }
+
+    func testACycleQueueSurvivesSaving() throws {
+        var q = PlayQueue()
+        q.startCycle("library:all", pool: songs("a", "b", "c"), order: songs("b", "c"))
+        let back = try JSONDecoder().decode(PlayQueue.self, from: JSONEncoder().encode(q))
+        XCTAssertEqual(back, q)
+        XCTAssertEqual(back.cycleKey, "library:all")
+    }
+
+    func testAQueueSavedByAnOlderVersionStillLoads() throws {
+        let old = #"{"items":[{"id":"a","title":"A"}],"original":[{"id":"a","title":"A"}],"index":0,"shuffle":false,"repeatMode":"all"}"#
+        let q = try JSONDecoder().decode(PlayQueue.self, from: Data(old.utf8))
+        XCTAssertEqual(q.current?.id, "a")
+        XCTAssertEqual(q.repeatMode, .all)
+        XCTAssertEqual(q.source, .album)
+        XCTAssertTrue(q.isValid)
+    }
+}

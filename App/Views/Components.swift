@@ -1,5 +1,10 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    /// The engine, typed. Previews and tests can put a fake here.
+    @Entry var music: MusicService = EngineMusicService.shared
+}
+
 final class HostingController: UIHostingController<RootView> {
     init() { super.init(rootView: RootView()) }
     @MainActor required dynamic init?(coder: NSCoder) { super.init(coder: coder, rootView: RootView()) }
@@ -106,21 +111,41 @@ struct CollectionRow: View {
     }
 }
 
-/// Play and Shuffle, side by side, at the top of a list of songs.
+/// The buttons at the top of a list of songs. An album gets Play (in order)
+/// and Shuffle; anything else plays in shuffle cycles, so it gets one Play
+/// button that says so.
 struct PlayButtons: View {
     let songs: [Song]
+    let source: PlaySource
 
     var body: some View {
-        HStack(spacing: 12) {
-            Button {
-                Player.shared.play(songs)
-            } label: {
-                Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
-            }
-            Button {
-                Player.shared.play(songs, shuffled: true)
-            } label: {
-                Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)
+        Group {
+            if source == .album {
+                HStack(spacing: 12) {
+                    Button {
+                        Player.shared.play(songs, from: .album)
+                    } label: {
+                        Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
+                    }
+                    Button {
+                        Player.shared.play(songs, from: .once)
+                    } label: {
+                        Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)
+                    }
+                }
+            } else {
+                VStack(spacing: 6) {
+                    Button {
+                        Player.shared.play(songs, from: source)
+                    } label: {
+                        Label("Play", systemImage: "shuffle").frame(maxWidth: .infinity)
+                    }
+                    if case .cycle = source {
+                        Text("Plays every song once, in random order, before any repeats.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         }
         .buttonStyle(.bordered)
@@ -128,6 +153,20 @@ struct PlayButtons: View {
         .disabled(songs.isEmpty)
         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
         .listRowSeparator(.hidden)
+    }
+}
+
+/// The rows of a song list; tapping one plays the list from that song.
+struct SongRows: View {
+    let songs: [Song]
+    let source: PlaySource
+    var showTrack = false
+
+    var body: some View {
+        ForEach(Array(songs.enumerated()), id: \.offset) { i, song in
+            SongRow(song: song, showTrack: showTrack)
+                .onTapGesture { Player.shared.play(songs, startAt: i, from: source) }
+        }
     }
 }
 

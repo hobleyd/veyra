@@ -1,27 +1,22 @@
 import SwiftUI
 
 struct SettingsView: View {
-    @State private var server = ServerSettings.load()
-    @State private var saved = ServerSettings.load()
-    @State private var testing = false
-    @State private var result: (ok: Bool, message: String)?
-    @State private var maxBitrate = 0
-
-    private let bitrates = [0, 320, 256, 192, 128]
+    @StateObject private var model = SettingsModel()
+    @ObservedObject private var player = Player.shared
 
     var body: some View {
         Form {
             Section {
-                TextField("Server address", text: $server.url)
+                TextField("Server address", text: $model.server.url)
                     .keyboardType(.URL)
                     .textContentType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                TextField("Username", text: $server.username)
+                TextField("Username", text: $model.server.username)
                     .textContentType(.username)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                SecureField("Password", text: $server.password)
+                SecureField("Password", text: $model.server.password)
                     .textContentType(.password)
             } header: {
                 Text("AirSonic server")
@@ -31,16 +26,19 @@ struct SettingsView: View {
 
             Section {
                 Button {
-                    Task { await saveAndTest() }
+                    Task {
+                        await model.saveAndTest()
+                        SyncMonitor.shared.changed()
+                    }
                 } label: {
                     HStack {
-                        Text(server == saved ? "Test Connection" : "Save and Test")
+                        Text(model.hasChanges ? "Save and Test" : "Test Connection")
                         Spacer()
-                        if testing { ProgressView() }
+                        if model.testing { ProgressView() }
                     }
                 }
-                .disabled(!server.isComplete || testing)
-                if let result {
+                .disabled(!model.canTest)
+                if let result = model.result {
                     Label(result.message, systemImage: result.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
                         .foregroundStyle(result.ok ? .green : .red)
                         .font(.callout)
@@ -48,13 +46,24 @@ struct SettingsView: View {
             }
 
             Section {
-                Picker("Download quality", selection: $maxBitrate) {
-                    ForEach(bitrates, id: \.self) { rate in
+                Toggle("Same Loudness for Every Song", isOn: Binding(
+                    get: { player.levelling },
+                    set: { player.setLevelling($0) }
+                ))
+            } header: {
+                Text("Playback")
+            } footer: {
+                Text("Veyra measures each downloaded song once and plays them all at the same loudness, so a quiet 1970s recording sits level with a loud modern one. A limiter catches the peaks of quiet songs that are turned up. Songs streamed without being synced play at their own level.")
+            }
+
+            Section {
+                Picker("Download quality", selection: Binding(
+                    get: { model.maxBitrate },
+                    set: { rate in Task { await model.setMaxBitrate(rate) } }
+                )) {
+                    ForEach(SettingsModel.bitrates, id: \.self) { rate in
                         Text(rate == 0 ? "Original" : "\(rate) kbps").tag(rate)
                     }
-                }
-                .onChange(of: maxBitrate) { _, rate in
-                    Task { try? await Engine.shared.run("set_max_bitrate", ["maxBitrate": rate]) }
                 }
             } header: {
                 Text("Downloads")
@@ -68,27 +77,6 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
-        .task {
-            if let s = try? await Engine.shared.call("settings", as: EngineSettings.self) {
-                maxBitrate = s.maxBitrate
-            }
-        }
-    }
-
-    private func saveAndTest() async {
-        testing = true
-        defer { testing = false }
-        server.url = server.url.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !server.url.contains("://") { server.url = "https://" + server.url }
-        server.save()
-        saved = server
-        Engine.shared.configure(from: server)
-        do {
-            let ping = try await Engine.shared.call("ping", as: Ping.self)
-            result = (true, "Connected (Subsonic API \(ping.version))")
-            SyncMonitor.shared.changed()
-        } catch {
-            result = (false, error.localizedDescription)
-        }
+        .task { await model.load() }
     }
 }

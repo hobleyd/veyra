@@ -45,7 +45,7 @@ enum AudioTap {
 
     /// Attaches a tap to `item`'s audio track. Needs the track loaded, so
     /// it's async; returns false if the item has no audio track.
-    @discardableResult
+    @MainActor @discardableResult
     static func attach(to item: AVPlayerItem, state: TapState) async -> Bool {
         guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first else { return false }
         var callbacks = MTAudioProcessingTapCallbacks(
@@ -68,7 +68,7 @@ enum AudioTap {
         params.audioTapProcessor = tap
         let mix = AVMutableAudioMix()
         mix.inputParameters = [params]
-        await MainActor.run { item.audioMix = mix }
+        item.audioMix = mix
         return true
     }
 }

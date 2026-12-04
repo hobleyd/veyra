@@ -2,6 +2,7 @@ import SwiftUI
 
 /// What's on the phone: everything here plays without a connection.
 struct LibraryView: View {
+    @Environment(\.music) private var music
     @ObservedObject private var sync = SyncMonitor.shared
     @State private var storage: Storage?
 
@@ -27,8 +28,8 @@ struct LibraryView: View {
             Section {
                 Button {
                     Task {
-                        if let songs = try? await Engine.shared.call("lib_songs", as: [Song].self) {
-                            Player.shared.play(songs, shuffled: true)
+                        if let songs = try? await music.librarySongs() {
+                            Player.shared.play(songs, from: .cycle(Collection.library))
                         }
                     }
                 } label: {
@@ -48,20 +49,29 @@ struct LibraryView: View {
         }
         .navigationTitle("Library")
         .task(id: sync.revision) {
-            storage = try? await Engine.shared.call("storage", as: Storage.self)
+            storage = try? await music.storage()
         }
     }
+}
+
+/// The keys shuffle cycles are remembered under (see core/src/db/cycles.rs).
+enum Collection {
+    static let library = "library:all"
+    static func of(_ item: SyncItem) -> String { "\(item.kind):\(item.ref)" }
+    static func playlist(_ id: String) -> String { "playlist:\(id)" }
+    static func smart(_ id: Int) -> String { "smart:\(id)" }
+    static func artist(_ id: String) -> String { "artist:\(id)" }
 }
 
 /// Synced playlists or smart lists.
 struct LibraryItemsView: View {
     let kind: String
     let title: String
+    @Environment(\.music) private var music
     @ObservedObject private var sync = SyncMonitor.shared
 
     var body: some View {
-        Loader(load: { try await Engine.shared.call("lib_items", ["kind": kind], as: [SyncItem].self) },
-               reloadKey: sync.revision) { items in
+        Loader(load: { try await music.libraryItems(kind: kind) }, reloadKey: sync.revision) { items in
             if items.isEmpty {
                 ContentUnavailableView("No \(title)", systemImage: kind == "smart" ? "wand.and.stars" : "music.note.list",
                                        description: Text("Sync some from the Server tab."))
@@ -85,18 +95,20 @@ struct LibraryItemsView: View {
     }
 }
 
+/// A synced playlist's or smart list's songs. Albums play in order;
+/// everything else in shuffle cycles.
 struct LibraryItemSongsView: View {
     let item: SyncItem
+    @Environment(\.music) private var music
     @ObservedObject private var sync = SyncMonitor.shared
 
+    private var source: PlaySource { item.kind == "album" ? .album : .cycle(Collection.of(item)) }
+
     var body: some View {
-        Loader(load: { try await Engine.shared.call("lib_item_songs", ["id": item.id], as: [Song].self) },
-               reloadKey: sync.revision) { songs in
+        Loader(load: { try await music.libraryItemSongs(id: item.id) }, reloadKey: sync.revision) { songs in
             List {
-                PlayButtons(songs: songs)
-                ForEach(Array(songs.enumerated()), id: \.offset) { i, song in
-                    SongRow(song: song).onTapGesture { Player.shared.play(songs, startAt: i) }
-                }
+                PlayButtons(songs: songs, source: source)
+                SongRows(songs: songs, source: source)
             }
             .listStyle(.plain)
         }
@@ -105,11 +117,12 @@ struct LibraryItemSongsView: View {
 }
 
 struct LibraryArtistsView: View {
+    @Environment(\.music) private var music
     @ObservedObject private var sync = SyncMonitor.shared
     @State private var filter = ""
 
     var body: some View {
-        Loader(load: { try await Engine.shared.call("lib_artists", as: [Artist].self) }, reloadKey: sync.revision) { artists in
+        Loader(load: { try await music.libraryArtists() }, reloadKey: sync.revision) { artists in
             let shown = filter.isEmpty ? artists : artists.filter { $0.name.localizedCaseInsensitiveContains(filter) }
             List(shown) { artist in
                 NavigationLink {
@@ -129,16 +142,17 @@ struct LibraryArtistsView: View {
 
 struct LibraryArtistView: View {
     let artist: Artist
+    @Environment(\.music) private var music
     @ObservedObject private var sync = SyncMonitor.shared
 
     var body: some View {
         Loader(load: {
-            async let albums = Engine.shared.call("lib_albums", ["artistId": artist.id], as: [Album].self)
-            async let songs = Engine.shared.call("lib_artist_songs", ["id": artist.id], as: [Song].self)
+            async let albums = music.libraryAlbums(artistId: artist.id)
+            async let songs = music.libraryArtistSongs(id: artist.id)
             return try await (albums, songs)
         }, reloadKey: sync.revision) { albums, songs in
             List {
-                PlayButtons(songs: songs)
+                PlayButtons(songs: songs, source: .cycle(Collection.artist(artist.id)))
                 ForEach(albums) { album in
                     NavigationLink {
                         LibraryAlbumView(album: album)
@@ -155,11 +169,12 @@ struct LibraryArtistView: View {
 }
 
 struct LibraryAlbumsView: View {
+    @Environment(\.music) private var music
     @ObservedObject private var sync = SyncMonitor.shared
     @State private var filter = ""
 
     var body: some View {
-        Loader(load: { try await Engine.shared.call("lib_albums", as: [Album].self) }, reloadKey: sync.revision) { albums in
+        Loader(load: { try await music.libraryAlbums(artistId: nil) }, reloadKey: sync.revision) { albums in
             let shown = filter.isEmpty ? albums : albums.filter {
                 $0.name.localizedCaseInsensitiveContains(filter) || ($0.artist ?? "").localizedCaseInsensitiveContains(filter)
             }
@@ -180,18 +195,16 @@ struct LibraryAlbumsView: View {
 
 struct LibraryAlbumView: View {
     let album: Album
+    @Environment(\.music) private var music
     @ObservedObject private var sync = SyncMonitor.shared
 
     var body: some View {
-        Loader(load: { try await Engine.shared.call("lib_album_songs", ["id": album.id], as: [Song].self) },
-               reloadKey: sync.revision) { songs in
+        Loader(load: { try await music.libraryAlbumSongs(id: album.id) }, reloadKey: sync.revision) { songs in
             List {
                 AlbumHeader(name: album.name, artist: album.artist, year: album.year,
                             coverPath: album.coverPath, coverUrl: album.coverUrl)
-                PlayButtons(songs: songs)
-                ForEach(Array(songs.enumerated()), id: \.offset) { i, song in
-                    SongRow(song: song, showTrack: true).onTapGesture { Player.shared.play(songs, startAt: i) }
-                }
+                PlayButtons(songs: songs, source: .album)
+                SongRows(songs: songs, source: .album, showTrack: true)
             }
             .listStyle(.plain)
         }
@@ -200,20 +213,22 @@ struct LibraryAlbumView: View {
     }
 }
 
+/// Every song on the phone. Unfiltered, it's the whole library's shuffle
+/// cycle; a search result is shuffled once.
 struct LibrarySongsView: View {
+    @Environment(\.music) private var music
     @ObservedObject private var sync = SyncMonitor.shared
     @State private var filter = ""
 
     var body: some View {
-        Loader(load: { try await Engine.shared.call("lib_songs", as: [Song].self) }, reloadKey: sync.revision) { songs in
+        Loader(load: { try await music.librarySongs() }, reloadKey: sync.revision) { songs in
             let shown = filter.isEmpty ? songs : songs.filter {
                 $0.title.localizedCaseInsensitiveContains(filter) || $0.subtitle.localizedCaseInsensitiveContains(filter)
             }
+            let source: PlaySource = filter.isEmpty ? .cycle(Collection.library) : .once
             List {
-                PlayButtons(songs: shown)
-                ForEach(Array(shown.enumerated()), id: \.offset) { i, song in
-                    SongRow(song: song).onTapGesture { Player.shared.play(shown, startAt: i) }
-                }
+                PlayButtons(songs: shown, source: source)
+                SongRows(songs: shown, source: source)
             }
             .listStyle(.plain)
             .searchable(text: $filter, prompt: "Songs on this phone")

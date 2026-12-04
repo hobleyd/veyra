@@ -10,7 +10,15 @@ struct RootView: View {
         #endif
         return ServerSettings.load().isComplete ? 0 : 3
     }
-    @State private var showNowPlaying = false
+    @State private var showNowPlaying = RootView.debugNowPlaying
+
+    private static var debugNowPlaying: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["VEYRA_DEBUG_NOWPLAYING"] != nil
+        #else
+        return false
+        #endif
+    }
 
     var body: some View {
         TabView(selection: $tab) {
@@ -51,6 +59,7 @@ struct MiniPlayer: View {
                     }
                 }
                 Spacer()
+                LevelMeter(state: player.tapState, isPlaying: player.isPlaying)
                 Button {
                     player.togglePlayPause()
                 } label: {

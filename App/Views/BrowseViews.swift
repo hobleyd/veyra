@@ -2,13 +2,11 @@ import SwiftUI
 
 /// The AirSonic server: browse, play (streamed) and pick what to sync.
 struct BrowseView: View {
-    @State private var query = ""
-    @State private var results: SearchResults?
-    @State private var searchError: String?
+    @StateObject private var search = SearchModel()
 
     var body: some View {
         List {
-            if !query.isEmpty {
+            if !search.query.isEmpty {
                 searchSection
             } else {
                 Section {
@@ -28,24 +26,14 @@ struct BrowseView: View {
             }
         }
         .navigationTitle("Server")
-        .searchable(text: $query, prompt: "Artists, albums, songs")
-        .task(id: query) {
-            guard !query.isEmpty else { results = nil; return }
-            try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled else { return }
-            do {
-                results = try await Engine.shared.call("search", ["query": query], as: SearchResults.self)
-                searchError = nil
-            } catch {
-                searchError = error.localizedDescription
-            }
-        }
+        .searchable(text: $search.query, prompt: "Artists, albums, songs")
+        .task(id: search.query) { await search.search() }
     }
 
     @ViewBuilder private var searchSection: some View {
-        if let searchError {
-            Text(searchError).foregroundStyle(.secondary)
-        } else if let r = results {
+        if let error = search.error {
+            Text(error).foregroundStyle(.secondary)
+        } else if let r = search.results {
             if !r.artists.isEmpty {
                 Section("Artists") {
                     ForEach(r.artists) { a in
@@ -68,13 +56,11 @@ struct BrowseView: View {
             }
             if !r.songs.isEmpty {
                 Section("Songs") {
-                    ForEach(Array(r.songs.enumerated()), id: \.offset) { i, s in
-                        SongRow(song: s).onTapGesture { Player.shared.play(r.songs, startAt: i) }
-                    }
+                    SongRows(songs: r.songs, source: .once)
                 }
             }
-            if r.artists.isEmpty && r.albums.isEmpty && r.songs.isEmpty {
-                ContentUnavailableView.search(text: query)
+            if search.isEmpty {
+                ContentUnavailableView.search(text: search.query)
             }
         } else {
             ProgressView().frame(maxWidth: .infinity)
@@ -83,11 +69,12 @@ struct BrowseView: View {
 }
 
 struct ServerArtistsView: View {
-    @State private var filter = ""
+    @Environment(\.music) private var music
     @ObservedObject private var sync = SyncMonitor.shared
+    @State private var filter = ""
 
     var body: some View {
-        Loader(load: { try await Engine.shared.call("artists", as: [Artist].self) }, reloadKey: sync.revision) { artists in
+        Loader(load: { try await music.artists() }, reloadKey: sync.revision) { artists in
             let shown = filter.isEmpty ? artists : artists.filter { $0.name.localizedCaseInsensitiveContains(filter) }
             List(shown) { a in
                 NavigationLink { ServerArtistView(artist: a) } label: {
@@ -104,12 +91,12 @@ struct ServerArtistsView: View {
 
 struct ServerArtistView: View {
     let artist: Artist
+    @Environment(\.music) private var music
     @State private var syncedId: Int?
     @ObservedObject private var sync = SyncMonitor.shared
 
     var body: some View {
-        Loader(load: { try await Engine.shared.call("artist", ["id": artist.id], as: ArtistDetail.self) },
-               reloadKey: sync.revision) { detail in
+        Loader(load: { try await music.artist(id: artist.id) }, reloadKey: sync.revision) { detail in
             List(detail.albums) { a in
                 NavigationLink { ServerAlbumView(album: a) } label: {
                     CollectionRow(title: a.name, subtitle: [a.year.map(String.init), a.songCount.map { "\($0) songs" }]
@@ -133,19 +120,17 @@ struct ServerArtistView: View {
 
 struct ServerAlbumView: View {
     let album: Album
+    @Environment(\.music) private var music
     @State private var syncedId: Int?
     @ObservedObject private var sync = SyncMonitor.shared
 
     var body: some View {
-        Loader(load: { try await Engine.shared.call("album", ["id": album.id], as: AlbumDetail.self) },
-               reloadKey: sync.revision) { detail in
+        Loader(load: { try await music.album(id: album.id) }, reloadKey: sync.revision) { detail in
             List {
                 AlbumHeader(name: detail.album.name, artist: detail.album.artist, year: detail.album.year,
                             coverPath: detail.album.coverPath, coverUrl: detail.album.coverUrl)
-                PlayButtons(songs: detail.songs)
-                ForEach(Array(detail.songs.enumerated()), id: \.offset) { i, s in
-                    SongRow(song: s, showTrack: true).onTapGesture { Player.shared.play(detail.songs, startAt: i) }
-                }
+                PlayButtons(songs: detail.songs, source: .album)
+                SongRows(songs: detail.songs, source: .album, showTrack: true)
             }
             .listStyle(.plain)
             .onAppear { syncedId = detail.album.synced }
@@ -163,69 +148,42 @@ struct ServerAlbumView: View {
 }
 
 struct ServerAlbumListView: View {
-    let type: AlbumListType
-    var genre: String?
-    @State private var albums: [Album] = []
-    @State private var done = false
-    @State private var error: String?
+    @StateObject private var pager: AlbumPagerModel
     @ObservedObject private var sync = SyncMonitor.shared
+
+    init(type: AlbumListType, genre: String? = nil) {
+        _pager = StateObject(wrappedValue: AlbumPagerModel(type: type, genre: genre))
+    }
 
     var body: some View {
         List {
-            ForEach(albums) { a in
+            ForEach(pager.albums) { a in
                 NavigationLink { ServerAlbumView(album: a) } label: {
                     CollectionRow(title: a.name, subtitle: a.artist, coverPath: a.coverPath,
                                   coverUrl: a.coverUrl, synced: a.synced != nil)
                 }
             }
-            if let error {
+            if let error = pager.error {
                 Text(error).foregroundStyle(.secondary)
-            } else if !done {
-                ProgressView().frame(maxWidth: .infinity).task { await more() }
+            } else if !pager.done {
+                ProgressView().frame(maxWidth: .infinity).task { await pager.more() }
             }
         }
         .listStyle(.plain)
-        .navigationTitle(genre ?? type.title)
-        .refreshable { await reload() }
+        .navigationTitle(pager.genre ?? pager.type.title)
+        .refreshable { await pager.reload() }
         // Only the badges change when something is synced; reloading would
         // throw away the pages already scrolled through.
-        .onChange(of: sync.revision) { Task { await refreshSynced() } }
-    }
-
-    private func refreshSynced() async {
-        guard let items = try? await Engine.shared.call("sync_items", ["kind": "album"], as: [SyncItem].self) else { return }
-        let byRef = Dictionary(items.map { ($0.ref, $0.id) }, uniquingKeysWith: { a, _ in a })
-        for i in albums.indices {
-            albums[i].synced = byRef[albums[i].id]
-        }
-    }
-
-    private func reload() async {
-        albums = []
-        done = false
-        await more()
-    }
-
-    private func more() async {
-        var args: [String: Any] = ["type": genre != nil ? "byGenre" : type.rawValue, "size": 60, "offset": albums.count]
-        if let genre { args["genre"] = genre }
-        do {
-            let page = try await Engine.shared.call("album_list", args, as: [Album].self)
-            let seen = Set(albums.map(\.id))
-            albums += page.filter { !seen.contains($0.id) }
-            done = page.count < 60 || type == .random && albums.count >= 120
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
+        .onChange(of: sync.revision) { Task { await pager.refreshSynced() } }
     }
 }
 
 struct ServerPlaylistsView: View {
+    @Environment(\.music) private var music
     @ObservedObject private var sync = SyncMonitor.shared
 
     var body: some View {
-        Loader(load: { try await Engine.shared.call("playlists", as: [Playlist].self) }, reloadKey: sync.revision) { lists in
+        Loader(load: { try await music.playlists() }, reloadKey: sync.revision) { lists in
             if lists.isEmpty {
                 ContentUnavailableView("No Playlists", systemImage: "music.note.list",
                                        description: Text("Playlists made in AirSonic show up here."))
@@ -248,17 +206,16 @@ struct ServerPlaylistsView: View {
 
 struct ServerPlaylistView: View {
     let playlist: Playlist
+    @Environment(\.music) private var music
     @State private var syncedId: Int?
     @ObservedObject private var sync = SyncMonitor.shared
 
     var body: some View {
-        Loader(load: { try await Engine.shared.call("playlist", ["id": playlist.id], as: PlaylistDetail.self) },
-               reloadKey: sync.revision) { detail in
+        Loader(load: { try await music.playlist(id: playlist.id) }, reloadKey: sync.revision) { detail in
+            let source = PlaySource.cycle(Collection.playlist(playlist.id))
             List {
-                PlayButtons(songs: detail.songs)
-                ForEach(Array(detail.songs.enumerated()), id: \.offset) { i, s in
-                    SongRow(song: s).onTapGesture { Player.shared.play(detail.songs, startAt: i) }
-                }
+                PlayButtons(songs: detail.songs, source: source)
+                SongRows(songs: detail.songs, source: source)
             }
             .listStyle(.plain)
             .onAppear { syncedId = detail.playlist.synced }
@@ -275,11 +232,12 @@ struct ServerPlaylistView: View {
 }
 
 struct GenresView: View {
+    @Environment(\.music) private var music
     @State private var filter = ""
     @State private var editing: SmartListDraft?
 
     var body: some View {
-        Loader(load: { try await Engine.shared.call("genres", as: [Genre].self) }) { genres in
+        Loader(load: { try await music.genres() }) { genres in
             let shown = filter.isEmpty ? genres : genres.filter { $0.value.localizedCaseInsensitiveContains(filter) }
             List(shown) { g in
                 NavigationLink { ServerAlbumListView(type: .alphabeticalByName, genre: g.value) } label: {

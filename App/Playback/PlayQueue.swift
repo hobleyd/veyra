@@ -4,6 +4,18 @@ enum RepeatMode: String, Codable {
     case off, all, one
 }
 
+/// Where a queue came from, which decides the order it plays in.
+enum PlaySource: Codable, Equatable {
+    /// An album: in its own order (shuffle is the listener's choice).
+    case album
+    /// A playlist, smart list, artist or the whole library: shuffled in
+    /// cycles, every song once before any plays again. The engine remembers
+    /// each cycle under this key, across the app quitting.
+    case cycle(String)
+    /// Anything else (search results, a filtered list): shuffled once.
+    case once
+}
+
 /// The play queue's rules, with nothing about audio: which song is current,
 /// what next/previous do, shuffle and repeat, editing the queue. `Player`
 /// owns one and drives AVPlayer from it. Kept as a plain value so it can be
@@ -19,6 +31,16 @@ struct PlayQueue: Codable, Equatable {
     private(set) var index = 0
     private(set) var shuffle = false
     var repeatMode: RepeatMode = .off
+    private(set) var source: PlaySource = .album
+    /// For a cycle: the whole collection, to draw the next cycle from.
+    private(set) var pool: [Song] = []
+
+    /// The cycle this queue is playing, if it is (shuffle on, from a cycle
+    /// collection).
+    var cycleKey: String? {
+        if case .cycle(let key) = source, shuffle { return key }
+        return nil
+    }
 
     var current: Song? { items.indices.contains(index) ? items[index] : nil }
     var isEmpty: Bool { items.isEmpty }
@@ -39,6 +61,8 @@ struct PlayQueue: Codable, Equatable {
         }
         guard !playable.isEmpty else { return false }
         original = playable
+        source = shuffled ? .once : .album
+        pool = []
         shuffle = shuffled
         if shuffled {
             if startAt > 0 {
@@ -63,15 +87,37 @@ struct PlayQueue: Codable, Equatable {
         return replace(with: songs, startAt: startAt, shuffled: shuffled, isPlayable: isPlayable, using: &rng)
     }
 
+    /// Starts playing a collection's shuffle cycle: `order` is what's left of
+    /// the cycle, as the engine shuffled it; `pool` the whole collection.
+    @discardableResult
+    mutating func startCycle(_ key: String, pool: [Song], order: [Song]) -> Bool {
+        guard !order.isEmpty else { return false }
+        source = .cycle(key)
+        self.pool = pool
+        shuffle = true
+        items = order
+        original = pool
+        index = 0
+        return true
+    }
+
+    /// The next cycle, once the last one has played out.
+    mutating func continueCycle(order: [Song]) {
+        guard !order.isEmpty else { return }
+        items = order
+        index = 0
+    }
+
     /// Moves to the next song. Returns false at the end of the queue (unless
-    /// repeating all), leaving the last song current.
+    /// repeating all), leaving the last song current. A cycle's end is left
+    /// to the caller, which asks the engine for the next cycle.
     mutating func advance() -> Bool {
         guard !items.isEmpty else { return false }
         if index + 1 < items.count {
             index += 1
             return true
         }
-        if repeatMode == .all {
+        if repeatMode == .all && cycleKey == nil {
             index = 0
             return true
         }
@@ -93,6 +139,16 @@ struct PlayQueue: Codable, Equatable {
 
     mutating func setShuffle<R: RandomNumberGenerator>(_ on: Bool, using rng: inout R) {
         guard on != shuffle else { return }
+        if case .cycle = source, !on {
+            // Leaving a cycle: the collection in its own order from here.
+            shuffle = false
+            guard let now = current else { return }
+            items = pool
+            original = pool
+            index = pool.firstIndex(of: now) ?? 0
+            return
+        }
+        // (Turning a cycle back on needs the engine: see Player.setShuffle.)
         shuffle = on
         guard let now = current else { return }
         if on {
@@ -184,9 +240,27 @@ struct PlayQueue: Codable, Equatable {
     mutating func clear() {
         items = []
         original = []
+        pool = []
+        source = .album
         index = 0
     }
 
-    /// Repairs a queue loaded from disk.
+    /// Whether a queue loaded from disk makes sense.
     var isValid: Bool { items.isEmpty ? index == 0 : items.indices.contains(index) }
+}
+
+extension PlayQueue {
+    private enum Keys: String, CodingKey { case items, original, index, shuffle, repeatMode, source, pool }
+
+    /// Tolerant of queues saved by older versions (fields missing).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        items = try c.decodeIfPresent([Song].self, forKey: .items) ?? []
+        original = try c.decodeIfPresent([Song].self, forKey: .original) ?? items
+        index = try c.decodeIfPresent(Int.self, forKey: .index) ?? 0
+        shuffle = try c.decodeIfPresent(Bool.self, forKey: .shuffle) ?? false
+        repeatMode = try c.decodeIfPresent(RepeatMode.self, forKey: .repeatMode) ?? .off
+        source = try c.decodeIfPresent(PlaySource.self, forKey: .source) ?? .album
+        pool = try c.decodeIfPresent([Song].self, forKey: .pool) ?? []
+    }
 }

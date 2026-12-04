@@ -19,16 +19,17 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             let parts = entry.split(separator: ":").map(String.init)
             guard parts.count == 2 else { continue }
             _ = try? Engine.shared.callSync("sync_add", ["kind": parts[0], "ref": parts[1], "name": "\(parts[0]) \(parts[1])"],
-                                            as: Int.self)
+                                            as: Int.self)  // (synchronous on purpose: before the first sync starts)
         }
-        // VEYRA_DEBUG_PLAY=1 plays what's downloaded; =album:<id> streams that album from the server.
+        // VEYRA_DEBUG_PLAY=1 plays what's downloaded (as the library's shuffle
+        // cycle); =album:<id> streams that album from the server, in order.
         if let what = ProcessInfo.processInfo.environment["VEYRA_DEBUG_PLAY"] {
+            let music = EngineMusicService.shared
             Task { @MainActor in
                 if what.hasPrefix("album:") {
-                    let id = String(what.dropFirst(6))
-                    if let a = try? await Engine.shared.call("album", ["id": id], as: AlbumDetail.self) { Player.shared.play(a.songs) }
-                } else if let songs = try? await Engine.shared.call("lib_songs", as: [Song].self) {
-                    Player.shared.play(songs)
+                    if let a = try? await music.album(id: String(what.dropFirst(6))) { Player.shared.play(a.songs, from: .album) }
+                } else if let songs = try? await music.librarySongs() {
+                    Player.shared.play(songs, from: .cycle(Collection.library))
                 }
             }
         }

@@ -31,9 +31,9 @@ struct NowPlayingView: View {
     }
 
     private func nowPlaying(_ song: Song) -> some View {
-        VStack(spacing: 24) {
+        VStack(spacing: 22) {
             Spacer(minLength: 0)
-            CoverImage(path: song.coverPath, url: song.coverUrl, size: 300, corner: 16)
+            CoverImage(path: song.coverPath, url: song.coverUrl, size: 290, corner: 16)
                 .shadow(radius: 16, y: 8)
                 .scaleEffect(player.isPlaying ? 1 : 0.9)
                 .animation(.spring(duration: 0.4), value: player.isPlaying)
@@ -43,14 +43,28 @@ struct NowPlayingView: View {
             }
             .padding(.horizontal)
 
-            VStack(spacing: 2) {
-                Slider(value: Binding(
-                    get: { scrubbing ?? player.elapsed },
-                    set: { scrubbing = $0 }
-                ), in: 0...max(player.duration, 1)) { editing in
-                    if !editing, let s = scrubbing {
-                        player.seek(to: s)
-                        scrubbing = nil
+            VStack(spacing: 6) {
+                if let waveform = player.analysis?.waveform, !waveform.isEmpty {
+                    // The whole song: drag along it to move through the song.
+                    WaveformScrubber(
+                        waveform: waveform,
+                        progress: player.duration > 0 ? player.elapsed / player.duration : 0,
+                        onSeek: { player.seek(to: $0 * player.duration) }
+                    )
+                    .frame(height: 56)
+                } else {
+                    // Not measured (streamed, or still syncing): what's
+                    // playing right now, and a plain slider.
+                    LiveWaveform(state: player.tapState, isPlaying: player.isPlaying)
+                        .frame(height: 40)
+                    Slider(value: Binding(
+                        get: { scrubbing ?? player.elapsed },
+                        set: { scrubbing = $0 }
+                    ), in: 0...max(player.duration, 1)) { editing in
+                        if !editing, let s = scrubbing {
+                            player.seek(to: s)
+                            scrubbing = nil
+                        }
                     }
                 }
                 HStack {

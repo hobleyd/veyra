@@ -2,8 +2,7 @@ import SwiftUI
 
 struct SyncView: View {
     @ObservedObject private var sync = SyncMonitor.shared
-    @State private var items: [SyncItem] = []
-    @State private var storage: Storage?
+    @StateObject private var model = SyncScreenModel()
     @State private var confirmRemoveAll = false
 
     var body: some View {
@@ -14,10 +13,10 @@ struct SyncView: View {
                     Button("Stop Syncing", role: .destructive) { sync.cancel() }
                 } else {
                     Button("Sync Now", systemImage: "arrow.triangle.2.circlepath") { sync.start() }
-                        .disabled(items.isEmpty)
+                        .disabled(model.items.isEmpty)
                 }
             } footer: {
-                if let storage {
+                if let storage = model.storage {
                     Text("\(storage.songs) songs on this phone · \(Format.bytes(storage.bytes))")
                 }
             }
@@ -29,17 +28,18 @@ struct SyncView: View {
             }
 
             Section {
-                if items.isEmpty {
+                if model.items.isEmpty {
                     Text("Nothing is set to sync. Open an album, artist, playlist or smart list on the Server tab and tap Sync.")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(items) { item in
+                ForEach(model.items) { item in
                     HStack(spacing: 12) {
                         CoverImage(path: item.coverPath, url: item.coverUrl, size: 44,
                                    symbol: item.kind == "smart" ? "wand.and.stars" : "square.stack")
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.name).lineLimit(1)
-                            Text(detail(item)).font(.caption).foregroundStyle(item.error == nil ? Color.secondary : .red)
+                            Text(SyncScreenModel.detail(item)).font(.caption)
+                                .foregroundStyle(item.error == nil ? Color.secondary : .red)
                                 .lineLimit(2)
                         }
                         Spacer()
@@ -59,7 +59,7 @@ struct SyncView: View {
             } header: {
                 Text("Syncing to this phone")
             } footer: {
-                if !items.isEmpty {
+                if !model.items.isEmpty {
                     Text("Swipe to stop syncing something; its songs are deleted unless something else here still includes them.")
                 }
             }
@@ -70,16 +70,16 @@ struct SyncView: View {
                     Toggle("Only on Wi-Fi", isOn: Binding(get: { sync.wifiOnly }, set: { sync.wifiOnly = $0 }))
                 }
                 Button("Remove All Downloads", role: .destructive) { confirmRemoveAll = true }
-                    .disabled(items.isEmpty || sync.status.running)
+                    .disabled(model.items.isEmpty || sync.status.running)
             }
         }
         .navigationTitle("Sync")
-        .task(id: sync.revision) { await reload() }
-        .refreshable { await reload() }
+        .task(id: sync.revision) { await model.reload() }
+        .refreshable { await model.reload() }
         .confirmationDialog("Remove everything from this phone?", isPresented: $confirmRemoveAll, titleVisibility: .visible) {
             Button("Remove All Downloads", role: .destructive) {
                 Task {
-                    try? await Engine.shared.run("remove_all_downloads")
+                    await model.removeAll()
                     sync.changed()
                 }
             }
@@ -111,19 +111,5 @@ struct SyncView: View {
                 if let e = sync.lastError { Text(e).font(.caption).foregroundStyle(.red) }
             }
         }
-    }
-
-    private func detail(_ item: SyncItem) -> String {
-        if let e = item.error { return "\(item.kindTitle) · \(e)" }
-        if item.songCount == 0 { return "\(item.kindTitle) · waiting for the next sync" }
-        var parts = [item.kindTitle]
-        parts.append(item.downloaded == item.songCount ? "\(item.songCount) songs" : "\(item.downloaded) of \(item.songCount)")
-        if item.bytes > 0 { parts.append(Format.bytes(item.bytes)) }
-        return parts.joined(separator: " · ")
-    }
-
-    private func reload() async {
-        items = (try? await Engine.shared.call("sync_items", as: [SyncItem].self)) ?? items
-        storage = try? await Engine.shared.call("storage", as: Storage.self)
     }
 }

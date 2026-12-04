@@ -9,6 +9,7 @@ import UIKit
 /// car (see MORNING.md / README).
 @MainActor
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
+    private let music: MusicService = EngineMusicService.shared
     private var interfaceController: CPInterfaceController?
     private var observer: NSObjectProtocol?
     private let playlists = CPListTemplate(title: "Playlists", sections: [])
@@ -61,17 +62,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private func reload() {
         reloadTask?.cancel()
         reloadTask = Task { [weak self] in
-            let e = Engine.shared
-            async let pl = e.call("lib_items", ["kind": "playlist"], as: [SyncItem].self)
-            async let sm = e.call("lib_items", ["kind": "smart"], as: [SyncItem].self)
-            async let al = e.call("lib_albums", as: [Album].self)
-            async let ar = e.call("lib_artists", as: [Artist].self)
+            let music = EngineMusicService.shared
+            async let pl = music.libraryItems(kind: "playlist")
+            async let sm = music.libraryItems(kind: "smart")
+            async let al = music.libraryAlbums(artistId: nil)
+            async let ar = music.libraryArtists()
             let (p, s, a, r) = ((try? await pl) ?? [], (try? await sm) ?? [], (try? await al) ?? [], (try? await ar) ?? [])
             guard let self, !Task.isCancelled else { return }
 
             let shuffleAll = CPListItem(text: "Shuffle All", detailText: nil, image: UIImage(systemName: "shuffle"))
             shuffleAll.handler = { [weak self] _, done in
-                self?.play(method: "lib_songs", args: [:], shuffled: true, done: done)
+                self?.play({ try await $0.librarySongs() }, from: .cycle(Collection.library), done: done)
             }
             playlists.updateSections([
                 CPListSection(items: [shuffleAll]),
@@ -97,8 +98,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                              image: image(item.coverPath) ?? UIImage(systemName: item.kind == "smart" ? "wand.and.stars" : "music.note.list"))
         row.accessoryType = .none
         row.handler = { [weak self] _, done in
-            // Smart lists are usually wanted shuffled; playlists in order.
-            self?.play(method: "lib_item_songs", args: ["id": item.id], shuffled: item.kind == "smart", done: done)
+            // Playlists and smart lists play in shuffle cycles, as on the phone.
+            self?.play({ try await $0.libraryItemSongs(id: item.id) }, from: .cycle(Collection.of(item)), done: done)
         }
         return row
     }
@@ -107,7 +108,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         let row = CPListItem(text: album.name, detailText: album.artist,
                              image: image(album.coverPath) ?? UIImage(systemName: "square.stack"))
         row.handler = { [weak self] _, done in
-            self?.play(method: "lib_album_songs", args: ["id": album.id], shuffled: false, done: done)
+            self?.play({ try await $0.libraryAlbumSongs(id: album.id) }, from: .album, done: done)
         }
         return row
     }
@@ -125,10 +126,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private func showArtist(_ artist: Artist, done: @escaping () -> Void) {
         Task { [weak self] in
             guard let self else { return done() }
-            let albums = (try? await Engine.shared.call("lib_albums", ["artistId": artist.id], as: [Album].self)) ?? []
+            let albums = (try? await music.libraryAlbums(artistId: artist.id)) ?? []
             let shuffle = CPListItem(text: "Shuffle \(artist.name)", detailText: nil, image: UIImage(systemName: "shuffle"))
             shuffle.handler = { [weak self] _, done in
-                self?.play(method: "lib_artist_songs", args: ["id": artist.id], shuffled: true, done: done)
+                self?.play({ try await $0.libraryArtistSongs(id: artist.id) }, from: .cycle(Collection.artist(artist.id)), done: done)
             }
             let list = CPListTemplate(title: artist.name, sections: [
                 CPListSection(items: [shuffle]),
@@ -139,11 +140,13 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         }
     }
 
-    private func play(method: String, args: [String: Any], shuffled: Bool, done: @escaping () -> Void) {
+    private func play(_ fetch: @escaping (MusicService) async throws -> [Song], from source: PlaySource,
+                      done: @escaping () -> Void) {
+        let music = self.music
         Task {
-            let songs = (try? await Engine.shared.call(method, args, as: [Song].self)) ?? []
+            let songs = (try? await fetch(music)) ?? []
             if !songs.isEmpty {
-                Player.shared.play(songs, shuffled: shuffled)
+                Player.shared.play(songs, from: source)
                 showNowPlaying()
             }
             done()

@@ -17,7 +17,9 @@ extension Notification.Name {
 /// song is recorded only when complete, so nothing is lost).
 @MainActor
 final class SyncMonitor: ObservableObject {
-    static let shared = SyncMonitor()
+    static let shared = SyncMonitor(service: EngineMusicService.shared)
+
+    let service: MusicService
 
     @Published private(set) var status = SyncStatus()
     /// Bumped whenever the library changes; views reload on it.
@@ -30,7 +32,8 @@ final class SyncMonitor: ObservableObject {
     private var path: NWPath?
     private var autoStartPending = false
 
-    private init() {
+    init(service: MusicService) {
+        self.service = service
         pathMonitor.pathUpdateHandler = { [weak self] path in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -72,7 +75,7 @@ final class SyncMonitor: ObservableObject {
     func start() {
         Task {
             do {
-                try await Engine.shared.run("sync_start")
+                try await service.startSync()
                 lastError = nil
                 beginBackgroundTask()
                 poll()
@@ -83,15 +86,12 @@ final class SyncMonitor: ObservableObject {
     }
 
     func cancel() {
-        Task { try? await Engine.shared.run("sync_cancel") }
+        Task { try? await service.cancelSync() }
     }
 
     /// Adds something to sync and starts syncing it.
     func add(kind: String, ref: String, name: String, subtitle: String? = nil, coverArt: String? = nil) async throws -> Int {
-        var args: [String: Any] = ["kind": kind, "ref": ref, "name": name]
-        if let subtitle { args["subtitle"] = subtitle }
-        if let coverArt { args["coverArt"] = coverArt }
-        let id = try await Engine.shared.call("sync_add", args, as: Int.self)
+        let id = try await service.addSyncItem(kind: kind, ref: ref, name: name, subtitle: subtitle, coverArt: coverArt)
         changed()
         start()
         return id
@@ -100,7 +100,7 @@ final class SyncMonitor: ObservableObject {
     /// Stops syncing something and deletes its songs (unless something else
     /// that syncs still wants them).
     func remove(itemId: Int) async throws {
-        try await Engine.shared.run("sync_remove", ["id": itemId])
+        try await service.removeSyncItem(id: itemId)
         changed()
     }
 
@@ -113,7 +113,7 @@ final class SyncMonitor: ObservableObject {
     /// foreground).
     func refresh() {
         Task {
-            if let s = try? await Engine.shared.call("sync_status", as: SyncStatus.self) {
+            if let s = try? await service.syncStatus() {
                 status = s
                 if s.running { poll() }
             }
@@ -126,7 +126,7 @@ final class SyncMonitor: ObservableObject {
         Task {
             var lastDone = -1
             while true {
-                guard let s = try? await Engine.shared.call("sync_status", as: SyncStatus.self) else { break }
+                guard let s = try? await service.syncStatus() else { break }
                 status = s
                 // Let lists show songs as they arrive, not only at the end.
                 if s.phase == "downloading", s.done != lastDone, s.done % 10 == 0 {
