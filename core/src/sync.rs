@@ -455,6 +455,15 @@ mod tests {
     }
 
     #[test]
+    fn artist_skips_a_vanished_album() {
+        let (s, syncer, _dir) = setup();
+        s.reply("getArtist", &ok(r#""artist":{"id":"ar1","name":"Blondie","album":[{"id":"gone"},{"id":"al1"}]}"#));
+        s.reply_when("getAlbum", &["id=gone"], r#"{"subsonic-response":{"status":"failed","error":{"code":70,"message":"not found"}}}"#);
+        let songs = syncer.songs_for("artist", "ar1").unwrap();
+        assert_eq!(songs.len(), 3);
+    }
+
+    #[test]
     fn missing_file_is_fetched_again() {
         let (_s, syncer, dir) = setup();
         syncer.db.lock().unwrap().add_item("album", "al1", "X", None, None).unwrap();

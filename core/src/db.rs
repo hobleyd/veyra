@@ -603,6 +603,19 @@ mod tests {
     }
 
     #[test]
+    fn artist_without_id_still_lists_albums() {
+        let mut db = Db::memory().unwrap();
+        let a = db.add_item("album", "al-x", "X", None, None).unwrap();
+        let mut s = song("1", "x");
+        s.artist_id = None;
+        db.set_item_songs(a, &[s]).unwrap();
+        db.mark_downloaded("1", "music/1.mp3", 10, None).unwrap();
+        let artist = &db.artists().unwrap()[0];
+        assert_eq!(artist.id, "Blondie");
+        assert_eq!(db.albums(Some(&artist.id)).unwrap().len(), 1);
+    }
+
+    #[test]
     fn library_groups_downloaded_songs() {
         let mut db = Db::memory().unwrap();
         let a = db.add_item("artist", "ar-1", "Blondie", None, None).unwrap();

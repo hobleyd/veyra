@@ -105,6 +105,16 @@ impl SmartRule {
     }
 }
 
+/// An album's songs, or none if it has gone from the server since it was
+/// listed, so one vanished album doesn't empty (and delete) a whole list.
+fn album_songs(client: &Client, id: &str) -> Result<Vec<Song>> {
+    match client.album(id) {
+        Ok(a) => Ok(a.children),
+        Err(e) if e.code == Some(70) => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
 /// FNV-1a, so the sample is the same on every phone and every version.
 fn rank(id: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
@@ -134,6 +144,31 @@ fn sort_for_listing(songs: &mut [Song]) {
 pub fn resolve(client: &Client, rule: &SmartRule) -> Result<Vec<Song>> {
     let limit = rule.limit.max(1) as usize;
 
+    if rule.list == Some(AlbumListType::Starred) {
+        // Starred songs on their own, then the songs of starred albums.
+        let (songs, albums) = client.starred()?;
+        let mut seen = std::collections::HashSet::new();
+        let mut out: Vec<Song> = Vec::new();
+        let keep = |s: &Song| rule.year_ok(s.year) && rule.genre_ok(s.genre.as_deref());
+        for s in songs.into_iter().filter(|s| keep(s)) {
+            if seen.insert(s.id.clone()) {
+                out.push(s);
+            }
+        }
+        for a in albums {
+            if out.len() >= limit {
+                break;
+            }
+            for s in album_songs(client, &a.id)?.into_iter().filter(|s| keep(s)) {
+                if seen.insert(s.id.clone()) {
+                    out.push(s);
+                }
+            }
+        }
+        out.truncate(limit);
+        return Ok(out);
+    }
+
     if let Some(list) = rule.list {
         // The list's own order matters ("Recently added" newest first), so
         // walk it and stop at the limit.
@@ -154,7 +189,7 @@ pub fn resolve(client: &Client, rule: &SmartRule) -> Result<Vec<Song>> {
                 if !rule.year_ok(a.year) && a.year.is_some() {
                     continue;
                 }
-                for s in client.album(&a.id)?.children {
+                for s in album_songs(client, &a.id)? {
                     if rule.year_ok(s.year.or(a.year)) && rule.genre_ok(s.genre.as_deref().or(a.genre.as_deref()))
                         && seen.insert(s.id.clone())
                     {
@@ -216,7 +251,7 @@ pub fn resolve(client: &Client, rule: &SmartRule) -> Result<Vec<Song>> {
             if out.len() >= limit {
                 break;
             }
-            let songs = client.album(&a.id)?.children;
+            let songs = album_songs(client, &a.id)?;
             out.extend(songs.into_iter().filter(|s| rule.year_ok(s.year.or(a.year))));
         }
         out.truncate(limit);
@@ -320,6 +355,33 @@ mod tests {
         let rule = SmartRule { list: Some(AlbumListType::Newest), limit: 3, ..Default::default() };
         let got: Vec<String> = resolve(&client(&s), &rule).unwrap().into_iter().map(|s| s.id).collect();
         assert_eq!(got, ["s0", "s1", "s2"]);
+    }
+
+    #[test]
+    fn vanished_album_is_skipped_not_fatal() {
+        let s = FakeServer::new();
+        s.reply_when(
+            "getAlbumList2",
+            &["type=byYear"],
+            &ok(r#""albumList2":{"album":[{"id":"gone","name":"Gone","year":1985},{"id":"here","name":"Here","year":1985}]}"#),
+        );
+        s.reply_when("getAlbum", &["id=gone"], r#"{"subsonic-response":{"status":"failed","error":{"code":70,"message":"not found"}}}"#);
+        s.reply_when("getAlbum", &["id=here"], &ok(&format!(r#""album":{{"id":"here","song":[{}]}}"#, songs_json(0..2, 1985, "Pop"))));
+        let rule = SmartRule { from_year: Some(1980), to_year: Some(1989), ..Default::default() };
+        assert_eq!(resolve(&client(&s), &rule).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn starred_takes_songs_and_albums() {
+        let s = FakeServer::new();
+        s.reply(
+            "getStarred2",
+            &ok(&format!(r#""starred2":{{"song":[{}],"album":[{{"id":"al9","name":"Fave"}}]}}"#, songs_json(0..2, 1990, "Pop"))),
+        );
+        s.reply_when("getAlbum", &["id=al9"], &ok(&format!(r#""album":{{"id":"al9","song":[{}]}}"#, songs_json(1..4, 1990, "Pop"))));
+        let rule = SmartRule { list: Some(AlbumListType::Starred), ..Default::default() };
+        let got: Vec<String> = resolve(&client(&s), &rule).unwrap().into_iter().map(|s| s.id).collect();
+        assert_eq!(got, ["s0", "s1", "s2", "s3"]);
     }
 
     #[test]

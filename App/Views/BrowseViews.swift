@@ -187,7 +187,17 @@ struct ServerAlbumListView: View {
         .listStyle(.plain)
         .navigationTitle(genre ?? type.title)
         .refreshable { await reload() }
-        .onChange(of: sync.revision) { Task { await reload() } }
+        // Only the badges change when something is synced; reloading would
+        // throw away the pages already scrolled through.
+        .onChange(of: sync.revision) { Task { await refreshSynced() } }
+    }
+
+    private func refreshSynced() async {
+        guard let items = try? await Engine.shared.call("sync_items", ["kind": "album"], as: [SyncItem].self) else { return }
+        let byRef = Dictionary(items.map { ($0.ref, $0.id) }, uniquingKeysWith: { a, _ in a })
+        for i in albums.indices {
+            albums[i].synced = byRef[albums[i].id]
+        }
     }
 
     private func reload() async {

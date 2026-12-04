@@ -270,6 +270,14 @@ impl Client {
         Ok(Detail { item: field(&r, "playlist")?, children: songs.into_iter().filter(Song::is_audio).collect() })
     }
 
+    /// Starred songs and albums (`getStarred2`).
+    pub fn starred(&self) -> Result<(Vec<Song>, Vec<Album>)> {
+        let r = self.call("getStarred2", &[])?;
+        let s = r.get("starred2").cloned().unwrap_or(Value::Null);
+        let songs: Vec<Song> = children(&s, "song")?;
+        Ok((songs.into_iter().filter(Song::is_audio).collect(), children(&s, "album")?))
+    }
+
     pub fn genres(&self) -> Result<Vec<Genre>> {
         let r = self.call("getGenres", &[])?;
         let mut g: Vec<Genre> = children(&r.get("genres").cloned().unwrap_or(Value::Null), "genre")?;

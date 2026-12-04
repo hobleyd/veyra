@@ -468,14 +468,19 @@ final class Player: ObservableObject {
     }
 
     private var saveURL: URL { Engine.shared.dataDir.appendingPathComponent("queue.json") }
+    private let saveQueue = DispatchQueue(label: "veyra.queue-save", qos: .utility)
 
     func save(force: Bool = false) {
         guard force || Date().timeIntervalSince(lastSave) > 2 else { return }
         lastSave = Date()
         let saved = Saved(queue: queue, original: original, index: index, elapsed: elapsed,
                           shuffle: shuffle, repeatMode: repeatMode)
-        if let data = try? JSONEncoder().encode(saved) {
-            try? data.write(to: saveURL, options: .atomic)
+        let url = saveURL
+        // Off the main thread: "Shuffle Everything" can queue thousands of songs.
+        saveQueue.async {
+            if let data = try? JSONEncoder().encode(saved) {
+                try? data.write(to: url, options: .atomic)
+            }
         }
     }
 
