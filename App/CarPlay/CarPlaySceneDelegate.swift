@@ -6,7 +6,7 @@ import UIKit
 /// Playing.
 ///
 /// Needs the com.apple.developer.carplay-audio entitlement to appear in the
-/// car (see MORNING.md / README).
+/// car (see README, "CarPlay").
 @MainActor
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     private let music: MusicService = EngineMusicService.shared
