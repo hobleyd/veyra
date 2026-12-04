@@ -224,3 +224,19 @@ final class PlayQueueCycleTests: XCTestCase {
         XCTAssertTrue(q.isValid)
     }
 }
+
+final class PlayQueueSavingTests: XCTestCase {
+    func testACycleWritesItsCollectionOnce() throws {
+        var q = PlayQueue()
+        let pool = (0..<500).map { Song(id: "s\($0)", title: "Song \($0)") }
+        q.startCycle("library:all", pool: pool, order: Array(pool.prefix(10)))
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(q)) as! [String: Any]
+        XCTAssertNil(json["original"], "the pool stands in for it")
+        XCTAssertEqual((json["pool"] as? [Any])?.count, 500)
+        let back = try JSONDecoder().decode(PlayQueue.self, from: JSONEncoder().encode(q))
+        XCTAssertEqual(back, q)
+        var off = back
+        off.setShuffle(false)
+        XCTAssertEqual(off.items.count, 500, "the order to fall back to survived")
+    }
+}

@@ -121,6 +121,9 @@ impl Syncer {
         self.check_cancel()?;
         self.verify_files()?;
         self.clean()?;
+        // Songs fetched by a sync that stopped early are measured first, so
+        // they're levelled even if this one stops too.
+        self.analyze_songs()?;
         let (fetched, failed) = self.download_songs()?;
         self.download_covers()?;
         self.analyze_songs()?;
@@ -259,6 +262,9 @@ impl Syncer {
         let rel = format!("music/{stem}.{ext}");
         std::fs::rename(&part, self.data_dir.join(&rel))?;
         self.db.lock().unwrap().mark_downloaded(&song.id, &rel, bytes, content_type.as_deref())?;
+        // Measured straight away (a fraction of a second), so it's levelled
+        // even if the sync stops before the end.
+        self.analyze_song(&song.id, &rel)?;
         Ok(bytes)
     }
 
@@ -278,17 +284,22 @@ impl Syncer {
         });
         for (id, rel) in todo {
             self.check_cancel()?;
-            let path = self.data_dir.join(&rel);
-            match analysis::analyze(&path, &self.cancel) {
-                Ok(a) => self.db.lock().unwrap().set_analysis(&id, &a)?,
-                Err(e) if e.is_cancelled() => return Err(e),
-                // Only a file that can be read but not decoded is damaged. One
-                // that can't be opened (locked phone, missing) is tried again
-                // at the next sync.
-                Err(_) if std::fs::File::open(&path).is_ok() => self.db.lock().unwrap().set_analysis_failed(&id)?,
-                Err(_) => {}
-            }
+            self.analyze_song(&id, &rel)?;
             self.set(|s| s.done += 1);
+        }
+        Ok(())
+    }
+
+    /// Measures one downloaded song. Only a file that can be read but not
+    /// decoded is marked damaged; one that can't be opened (locked phone,
+    /// missing) is tried again at the next sync.
+    fn analyze_song(&self, id: &str, rel: &str) -> Result<()> {
+        let path = self.data_dir.join(rel);
+        match analysis::analyze(&path, &self.cancel) {
+            Ok(a) => self.db.lock().unwrap().set_analysis(id, &a)?,
+            Err(e) if e.is_cancelled() => return Err(e),
+            Err(_) if std::fs::File::open(&path).is_ok() => self.db.lock().unwrap().set_analysis_failed(id)?,
+            Err(_) => {}
         }
         Ok(())
     }
@@ -495,6 +506,56 @@ mod tests {
         s.reply_when("getAlbum", &["id=gone"], r#"{"subsonic-response":{"status":"failed","error":{"code":70,"message":"not found"}}}"#);
         let songs = syncer.songs_for("artist", "ar1").unwrap();
         assert_eq!(songs.len(), 3);
+    }
+
+    #[test]
+    fn songs_are_measured_as_they_download_even_if_the_sync_stops() {
+        let (s, syncer, dir) = setup();
+        let wav = |name: &str| {
+            let p = dir.0.join(name);
+            crate::analysis::tests::write_sine_wav(&p, 1000.0, -12.0, 2.0);
+            std::fs::read(p).unwrap()
+        };
+        s.reply(
+            "getAlbum",
+            &ok(r#""album":{"id":"al1","song":[
+                {"id":"w1","title":"One","suffix":"wav"},
+                {"id":"w2","title":"Two","suffix":"wav"}
+            ]}"#),
+        );
+        s.file("stream", &["id=w1"], &wav("a.wav"), "audio/wav");
+        s.file("stream", &["id=w2"], &wav("b.wav"), "audio/wav");
+        // Stop is tapped while w2 comes in: the sync ends there, before its
+        // closing analysis pass. w1 must already have been measured.
+        s.cancel_during("id=w2");
+        syncer.db.lock().unwrap().add_item("album", "al1", "Tones", None, None).unwrap();
+        assert!(syncer.run().unwrap_err().is_cancelled());
+        assert!(syncer.db.lock().unwrap().analysis("w1").unwrap().is_some(), "measured with its download");
+        assert!(syncer.db.lock().unwrap().song("w2").unwrap().unwrap().local_file.is_none());
+    }
+
+    #[test]
+    fn leftover_songs_are_measured_before_downloading_starts() {
+        let (s, syncer, dir) = setup();
+        let p = dir.0.join("t.wav");
+        crate::analysis::tests::write_sine_wav(&p, 1000.0, -12.0, 2.0);
+        s.reply(
+            "getAlbum",
+            &ok(r#""album":{"id":"al1","song":[
+                {"id":"w1","title":"One","suffix":"wav"},
+                {"id":"w2","title":"Two","suffix":"wav"}
+            ]}"#),
+        );
+        s.file("stream", &["id=w1"], &std::fs::read(&p).unwrap(), "audio/wav");
+        s.cancel_during("id=w2");
+        syncer.db.lock().unwrap().add_item("album", "al1", "Tones", None, None).unwrap();
+        let _ = syncer.run();
+        // As if w1 had been downloaded by a build that measured only at the end.
+        syncer.db.lock().unwrap().mark_downloaded("w1", "music/w1.wav", 1, None).unwrap();
+        assert!(syncer.db.lock().unwrap().analysis("w1").unwrap().is_none());
+        syncer.cancel.store(false, Ordering::Relaxed);
+        assert!(syncer.run().unwrap_err().is_cancelled(), "stopped again during w2");
+        assert!(syncer.db.lock().unwrap().analysis("w1").unwrap().is_some());
     }
 
     #[test]

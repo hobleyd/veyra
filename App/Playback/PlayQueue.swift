@@ -256,11 +256,28 @@ extension PlayQueue {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         items = try c.decodeIfPresent([Song].self, forKey: .items) ?? []
-        original = try c.decodeIfPresent([Song].self, forKey: .original) ?? items
         index = try c.decodeIfPresent(Int.self, forKey: .index) ?? 0
         shuffle = try c.decodeIfPresent(Bool.self, forKey: .shuffle) ?? false
         repeatMode = try c.decodeIfPresent(RepeatMode.self, forKey: .repeatMode) ?? .off
         source = try c.decodeIfPresent(PlaySource.self, forKey: .source) ?? .album
         pool = try c.decodeIfPresent([Song].self, forKey: .pool) ?? []
+        let isCycle: Bool = { if case .cycle = source { return true } else { return false } }()
+        original = try c.decodeIfPresent([Song].self, forKey: .original) ?? (isCycle ? pool : items)
+    }
+
+    /// A cycle's original order is its pool, so it isn't written twice: with
+    /// Shuffle Everything the pool can be thousands of songs.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(items, forKey: .items)
+        try c.encode(index, forKey: .index)
+        try c.encode(shuffle, forKey: .shuffle)
+        try c.encode(repeatMode, forKey: .repeatMode)
+        try c.encode(source, forKey: .source)
+        if case .cycle = source {
+            try c.encode(pool, forKey: .pool)
+        } else {
+            try c.encode(original, forKey: .original)
+        }
     }
 }

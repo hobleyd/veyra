@@ -21,6 +21,9 @@ final class FakeMusicService: MusicService, @unchecked Sendable {
     /// Answers cycle_order from the songs asked about, minus those marked
     /// played: a tiny engine, so the player's cycle logic can be tested.
     var simulateCycles = false
+    /// Slows these calls down, so tests can make them race.
+    var orderDelay: Duration = .zero
+    var markDelay: Duration = .zero
     private var played: Set<String> = []
 
     func settings() async throws -> EngineSettings { record("settings"); return engineSettings }
@@ -73,6 +76,7 @@ final class FakeMusicService: MusicService, @unchecked Sendable {
 
     func scrobble(songId: String, timeMs: Int) async throws -> Bool { true }
     func cycleOrder(collection: String, songIds: [String], start: String?) async throws -> CycleOrder {
+        if orderDelay > .zero { try? await Task.sleep(for: orderDelay) }
         record("cycleOrder \(start ?? "-")")
         guard simulateCycles else { return cycle }
         return lock.withLock {
@@ -85,6 +89,7 @@ final class FakeMusicService: MusicService, @unchecked Sendable {
         }
     }
     func cyclePlayed(collection: String, songId: String) async throws {
+        if markDelay > .zero { try? await Task.sleep(for: markDelay) }
         record("cyclePlayed \(songId)")
         _ = lock.withLock { played.insert(songId) }
     }

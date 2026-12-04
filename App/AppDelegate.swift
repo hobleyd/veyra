@@ -21,6 +21,19 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             _ = try? Engine.shared.callSync("sync_add", ["kind": parts[0], "ref": parts[1], "name": "\(parts[0]) \(parts[1])"],
                                             as: Int.self)  // (synchronous on purpose: before the first sync starts)
         }
+        // VEYRA_DEBUG_RESUME=1 presses play on the restored queue (as a
+        // driver would), and =next presses play then skips once.
+        if let resume = ProcessInfo.processInfo.environment["VEYRA_DEBUG_RESUME"] {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                print("[veyra] restored \(Player.shared.current?.title ?? "nothing") at \(Int(Player.shared.elapsed))s, cycle \(Player.shared.state.cycleKey ?? "-")")
+                Player.shared.resume()
+                if resume == "next" {
+                    try? await Task.sleep(for: .seconds(6))
+                    Player.shared.next()
+                }
+            }
+        }
         // VEYRA_DEBUG_PLAY=1 plays what's downloaded (as the library's shuffle
         // cycle); =album:<id> streams that album from the server, in order.
         if let what = ProcessInfo.processInfo.environment["VEYRA_DEBUG_PLAY"] {

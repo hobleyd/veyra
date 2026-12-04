@@ -18,6 +18,8 @@ struct Reply {
 pub struct FakeServer {
     replies: Mutex<Vec<Reply>>,
     pub requests: Mutex<Vec<String>>,
+    /// A download whose URL contains this is "stopped by the user" part way.
+    cancel_on: Mutex<Option<String>>,
 }
 
 fn method_of(url: &str) -> &str {
@@ -57,6 +59,12 @@ impl FakeServer {
         });
     }
 
+    /// Makes the download whose URL contains `fragment` stop the sync, as if
+    /// Stop had been tapped while it was coming in.
+    pub fn cancel_during(&self, fragment: &str) {
+        *self.cancel_on.lock().unwrap() = Some(fragment.to_string());
+    }
+
     pub fn count(&self, method: &str) -> usize {
         self.requests.lock().unwrap().iter().filter(|u| method_of(u) == method).count()
     }
@@ -83,9 +91,13 @@ impl Transport for FakeServer {
         &self,
         url: &str,
         dest: &Path,
-        _cancel: &AtomicBool,
+        cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64),
     ) -> Result<Option<String>> {
+        if self.cancel_on.lock().unwrap().as_ref().is_some_and(|f| url.contains(f.as_str())) {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            return Err(Error::cancelled());
+        }
         let (body, ct) = self.find(url).ok_or_else(|| Error::new("the server answered HTTP 404"))?;
         std::fs::write(dest, &body)?;
         progress(body.len() as u64);

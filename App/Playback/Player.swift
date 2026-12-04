@@ -20,7 +20,9 @@ import UIKit
 final class Player: ObservableObject {
     static let shared = Player(service: EngineMusicService.shared)
 
-    @Published private(set) var state = PlayQueue()
+    @Published private(set) var state = PlayQueue() {
+        didSet { queueChanged = true }
+    }
     @Published private(set) var isPlaying = false
     @Published private(set) var elapsed: Double = 0
     @Published private(set) var duration: Double = 0
@@ -48,6 +50,8 @@ final class Player: ObservableObject {
     private var scrobbled = false
     var artworkFor: String?
     private var lastSave = Date.distantPast
+    /// Whether the queue (not just the position in it) needs writing out.
+    private var queueChanged = false
     /// Bumped by every load, so a slow one finishing late can't take over.
     private var loadToken = 0
     /// Bumped whenever a new queue starts, so an async rebuild of an older
@@ -59,6 +63,8 @@ final class Player: ObservableObject {
     /// The item being got ready to play (between load starting and it
     /// going into the player).
     private var pendingItem: AVPlayerItem?
+    /// Whether a song is still getting ready to play.
+    var isLoading: Bool { pendingItem != nil }
     /// The latest "played" mark sent for a cycle, so the next cycle order
     /// is only asked for once it has landed.
     private var pendingMark: Task<Void, Never>?
@@ -455,13 +461,19 @@ final class Player: ObservableObject {
 
     private var saveURL: URL { Engine.shared.dataDir.appendingPathComponent("queue.json") }
     private let saveQueue = DispatchQueue(label: "veyra.queue-save", qos: .utility)
+    private static let positionKey = "player.position"
 
+    /// Remembers the queue and the place in it. The place is tiny and saved
+    /// often; the queue (possibly thousands of songs) only when it changes,
+    /// and off the main thread.
     func save(force: Bool = false) {
         guard force || Date().timeIntervalSince(lastSave) > 2 else { return }
         lastSave = Date()
+        UserDefaults.standard.set(elapsed, forKey: Self.positionKey)
+        guard queueChanged else { return }
+        queueChanged = false
         let saved = Saved(queue: state, elapsed: elapsed)
         let url = saveURL
-        // Off the main thread: "Shuffle Everything" can queue thousands of songs.
         saveQueue.async {
             if let data = try? JSONEncoder().encode(saved) {
                 try? data.write(to: url, options: .atomic)
@@ -477,7 +489,8 @@ final class Player: ObservableObject {
               let saved = try? JSONDecoder().decode(Saved.self, from: data),
               saved.queue.isValid, !saved.queue.isEmpty else { return }
         state = saved.queue
-        elapsed = saved.elapsed
+        queueChanged = false
+        elapsed = UserDefaults.standard.object(forKey: Self.positionKey) as? Double ?? saved.elapsed
         duration = Double(current?.duration ?? 0)
         publishModes()
         updateNowPlaying()

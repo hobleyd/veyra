@@ -5,14 +5,40 @@ import XCTest
 /// AVPlayer's business; the songs here point at URLs that never load).
 @MainActor
 final class PlayerTests: XCTestCase {
+    /// Songs backed by real (silent, 3 s) WAV files, so AVPlayer can load them.
     private func songs(_ ids: String...) -> [Song] {
-        ids.map { Song(id: $0, title: $0, streamUrl: "https://example.invalid/\($0)") }
+        ids.map { id in
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("veyra-test-\(id).wav")
+            if !FileManager.default.fileExists(atPath: url.path) { try? Self.silentWAV(seconds: 3).write(to: url) }
+            return Song(id: id, title: id, localPath: url.path)
+        }
+    }
+
+    private static func silentWAV(seconds: Int) -> Data {
+        let rate: UInt32 = 44_100
+        let dataSize = UInt32(seconds) * rate * 4
+        var d = Data()
+        func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+        func u16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+        d.append(contentsOf: Array("RIFF".utf8)); u32(36 + dataSize)
+        d.append(contentsOf: Array("WAVEfmt ".utf8)); u32(16); u16(1); u16(2); u32(rate); u32(rate * 4); u16(4); u16(16)
+        d.append(contentsOf: Array("data".utf8)); u32(dataSize)
+        d.append(Data(count: Int(dataSize)))
+        return d
     }
 
     /// Lets the player's engine calls finish.
-    private func settle() async {
+    private func settle(_ ms: Int = 50) async {
         for _ in 0..<20 { await Task.yield() }
-        try? await Task.sleep(for: .milliseconds(50))
+        try? await Task.sleep(for: .milliseconds(ms))
+    }
+
+    /// Waits until the current song has finished getting ready.
+    private func loaded(_ player: Player) async {
+        for _ in 0..<200 where player.isLoading {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(player.isLoading, "the song never finished loading")
     }
 
     func testAlbumsPlayInOrderFromTheTappedSong() async {
@@ -56,10 +82,13 @@ final class PlayerTests: XCTestCase {
         let player = Player(service: fake, system: false)
         player.play(songs("a", "b"), from: .cycle("artist:x"))
         await settle()
+        // Marks are slow: without waiting for them, the order would be asked
+        // for (and answered) first.
+        fake.markDelay = .milliseconds(150)
         player.next()
         let last = player.current!.id
-        player.next()   // straight away, while the last song's mark may be in flight
-        await settle()
+        player.next()   // straight away, while the last song's mark is in flight
+        await settle(400)
         let calls = fake.calls
         let mark = calls.firstIndex(of: "cyclePlayed \(last)")!
         let nextCycle = calls.lastIndex { $0.hasPrefix("cycleOrder") }!
@@ -70,10 +99,72 @@ final class PlayerTests: XCTestCase {
     func testPausingWhileASongLoadsKeepsItPaused() async {
         let player = Player(service: FakeMusicService(), system: false)
         player.play(songs("a", "b"), from: .album)
+        XCTAssertTrue(player.isLoading)
         player.pause()
-        await settle()
+        await loaded(player)
         XCTAssertFalse(player.isPlaying)
-        XCTAssertEqual(player.player.rate, 0)
+        XCTAssertEqual(player.player.rate, 0, "the loaded song mustn't start")
+    }
+
+    func testPressingPlayWhileASongLoadsStartsIt() async {
+        let player = Player(service: FakeMusicService(), system: false)
+        player.play(songs("a"), from: .album)
+        player.pause()
+        player.resume()
+        await loaded(player)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.player.rate, 1)
+    }
+
+    func testTurningShuffleOnMarksTheSongPlayingAsPlayed() async {
+        let fake = FakeMusicService()
+        fake.simulateCycles = true
+        let player = Player(service: fake, system: false)
+        player.play(songs("a", "b", "c", "d"), from: .cycle("playlist:m"))
+        await settle()
+        // Out of the cycle, skip to a song the cycle hasn't played...
+        player.setShuffle(false)
+        let unplayed = player.queue.firstIndex { !fake.calls.contains("cyclePlayed \($0.id)") }!
+        let song = player.queue[unplayed].id
+        player.skip(to: unplayed)
+        XCTAssertFalse(fake.calls.contains("cyclePlayed \(song)"), "not marked while out of the cycle")
+        // ...then back into the cycle: it's playing, so it counts.
+        player.setShuffle(true)
+        await settle()
+        XCTAssertEqual(player.current?.id, song)
+        XCTAssertTrue(fake.calls.contains("cyclePlayed \(song)"))
+    }
+
+    func testALateShuffleRebuildDoesNotUndoShuffleOff() async {
+        let fake = FakeMusicService()
+        fake.simulateCycles = true
+        let player = Player(service: fake, system: false)
+        player.play(songs("a", "b", "c"), from: .cycle("playlist:n"))
+        await settle()
+        player.setShuffle(false)
+        fake.orderDelay = .milliseconds(150)
+        player.setShuffle(true)    // asks the engine (slowly)...
+        player.setShuffle(false)   // ...and the listener changes their mind
+        await settle(400)
+        XCTAssertFalse(player.shuffle)
+        XCTAssertNil(player.state.cycleKey)
+    }
+
+    func testALateEndOfCycleDoesNotOverrideGoingBack() async {
+        let fake = FakeMusicService()
+        fake.simulateCycles = true
+        let player = Player(service: fake, system: false)
+        player.play(songs("a", "b"), from: .cycle("smart:9"))
+        await settle()
+        player.next()
+        await settle()
+        let second = player.current!.id
+        fake.orderDelay = .milliseconds(150)
+        player.next()       // end of the cycle: the next one is asked for (slowly)
+        player.previous()   // meanwhile, back to the first song
+        await settle(400)
+        XCTAssertNotEqual(player.current?.id, second)
+        XCTAssertEqual(player.queue.count, 2, "the old cycle, not a new one")
     }
 
     func testANewQueueWinsOverALateCycleRebuild() async {
