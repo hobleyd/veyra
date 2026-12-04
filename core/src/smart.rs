@@ -65,8 +65,7 @@ impl SmartRule {
     }
 
     fn genre_ok(&self, genre: Option<&str>) -> bool {
-        self.genres.is_empty()
-            || genre.is_some_and(|g| self.genres.iter().any(|want| want.eq_ignore_ascii_case(g.trim())))
+        self.genres.is_empty() || genre.is_some_and(|g| self.genres.iter().any(|want| genre_has(g, want)))
     }
 
     /// A short description such as "Rock, Pop · 1980–1989 · up to 500 songs".
@@ -103,6 +102,15 @@ impl SmartRule {
         parts.push(format!("up to {} songs", self.limit));
         parts.join(" · ")
     }
+}
+
+/// Whether a genre tag includes `want`. Tags often hold several genres
+/// ("Classic Rock; Rock; Pop", "Rock/Pop"), and AirSonic lists each such tag
+/// as a genre of its own, so "Rock" has to match inside them too.
+pub fn genre_has(tag: &str, want: &str) -> bool {
+    let want = want.trim();
+    tag.trim().eq_ignore_ascii_case(want)
+        || tag.split([';', '/', ',', '|']).any(|part| part.trim().eq_ignore_ascii_case(want))
 }
 
 /// An album's songs, or none if it has gone from the server since it was
@@ -209,9 +217,23 @@ pub fn resolve(client: &Client, rule: &SmartRule) -> Result<Vec<Song>> {
     }
 
     if !rule.genres.is_empty() {
+        // Every server genre that includes a wanted one: "Rock" also reads
+        // the songs tagged "Classic Rock; Rock; Pop" and "Rock/Pop".
+        let server: Vec<String> = client.genres().map(|g| g.into_iter().map(|g| g.value).collect()).unwrap_or_default();
+        let mut tags: Vec<String> = Vec::new();
+        for want in &rule.genres {
+            if !tags.iter().any(|t| t.eq_ignore_ascii_case(want)) {
+                tags.push(want.clone());
+            }
+            for tag in &server {
+                if genre_has(tag, want) && !tags.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+                    tags.push(tag.clone());
+                }
+            }
+        }
         let mut all = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        for genre in &rule.genres {
+        for genre in &tags {
             for page in 0..MAX_PAGES {
                 let songs = client.songs_by_genre(genre, PAGE, page * PAGE)?;
                 let n = songs.len();
@@ -340,6 +362,26 @@ mod tests {
         // 10 from the second Rock page + 3 Hard Rock; s505 only once.
         assert_eq!(got.len(), 13);
         assert_eq!(s.count("getSongsByGenre"), 3);
+    }
+
+    #[test]
+    fn genre_matches_inside_combined_tags() {
+        assert!(genre_has("Classic Rock; Rock; Pop", "rock"));
+        assert!(genre_has("Rock/Pop", "Pop"));
+        assert!(!genre_has("Punk Rock", "Rock"));
+        assert!(!genre_has("Alternative Rock", "Rock"));
+
+        let s = FakeServer::new();
+        s.reply("getGenres", &ok(r#""genres":{"genre":[{"value":"Rock"},{"value":"Classic Rock; Rock; Pop"},{"value":"Punk Rock"}]}"#));
+        s.reply_when("getSongsByGenre", &["genre=Rock"], &ok(&format!(r#""songsByGenre":{{"song":[{}]}}"#, songs_json(0..2, 1980, "Rock"))));
+        s.reply_when(
+            "getSongsByGenre",
+            &["genre=Classic%20Rock%3B%20Rock%3B%20Pop"],
+            &ok(&format!(r#""songsByGenre":{{"song":[{}]}}"#, songs_json(10..13, 1975, "Classic Rock; Rock; Pop"))),
+        );
+        let rule = SmartRule { genres: vec!["Rock".into()], ..Default::default() };
+        assert_eq!(resolve(&client(&s), &rule).unwrap().len(), 5);
+        assert_eq!(s.count("getSongsByGenre"), 2); // not "Punk Rock"
     }
 
     #[test]

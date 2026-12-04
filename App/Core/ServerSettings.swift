@@ -18,8 +18,10 @@ struct ServerSettings: Equatable {
         #if DEBUG
         // For the simulator and tools/mock_airsonic.py:
         //   SIMCTL_CHILD_VEYRA_DEBUG_SERVER=http://127.0.0.1:4041 xcrun simctl launch booted au.com.sharpblue.veyra
-        if let url = ProcessInfo.processInfo.environment["VEYRA_DEBUG_SERVER"] {
-            return ServerSettings(url: url, username: "mock", password: "mock")
+        let env = ProcessInfo.processInfo.environment
+        if let url = env["VEYRA_DEBUG_SERVER"] {
+            return ServerSettings(url: url, username: env["VEYRA_DEBUG_USER"] ?? "mock",
+                                  password: env["VEYRA_DEBUG_PASSWORD"] ?? "mock")
         }
         #endif
         let d = UserDefaults.standard

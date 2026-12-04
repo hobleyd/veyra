@@ -299,6 +299,9 @@ final class Player: ObservableObject {
         itemStatus = item.observe(\.status) { [weak self] item, _ in
             DispatchQueue.main.async {
                 guard let self else { return }
+                #if DEBUG
+                print("[veyra] item status \(item.status.rawValue) \(item.error?.localizedDescription ?? "")")
+                #endif
                 if item.status == .failed {
                     self.lastError = item.error?.localizedDescription ?? "The song couldn't be played."
                 }
@@ -335,6 +338,9 @@ final class Player: ObservableObject {
         let t = time.seconds
         guard t.isFinite else { return }
         elapsed = t
+        #if DEBUG
+        if Int(t * 2) % 10 == 0 { print("[veyra] playing \(current?.suffix ?? "?") \(current?.title ?? "") at \(Int(t))s of \(Int(duration))s, file: \(current?.isDownloaded == true)") }
+        #endif
         scrobbleIfDue(force: false)
         if Date().timeIntervalSince(lastSave) > 15 { save() }
     }

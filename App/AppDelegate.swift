@@ -21,9 +21,15 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             _ = try? Engine.shared.callSync("sync_add", ["kind": parts[0], "ref": parts[1], "name": "\(parts[0]) \(parts[1])"],
                                             as: Int.self)
         }
-        if ProcessInfo.processInfo.environment["VEYRA_DEBUG_PLAY"] != nil {
+        // VEYRA_DEBUG_PLAY=1 plays what's downloaded; =album:<id> streams that album from the server.
+        if let what = ProcessInfo.processInfo.environment["VEYRA_DEBUG_PLAY"] {
             Task { @MainActor in
-                if let songs = try? await Engine.shared.call("lib_songs", as: [Song].self) { Player.shared.play(songs) }
+                if what.hasPrefix("album:") {
+                    let id = String(what.dropFirst(6))
+                    if let a = try? await Engine.shared.call("album", ["id": id], as: AlbumDetail.self) { Player.shared.play(a.songs) }
+                } else if let songs = try? await Engine.shared.call("lib_songs", as: [Song].self) {
+                    Player.shared.play(songs)
+                }
             }
         }
         #endif
