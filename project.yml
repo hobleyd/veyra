@@ -13,11 +13,18 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+    # The Rust engine (core/) is linked in as a static library.
     SWIFT_OBJC_BRIDGING_HEADER: core/include/veyra_core.h
     OTHER_LDFLAGS: -lveyra_core
     "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(PROJECT_DIR)/core/target/aarch64-apple-ios/release
     "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(PROJECT_DIR)/core/target/aarch64-apple-ios-sim/release
     "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+    # CarPlay needs the com.apple.developer.carplay-audio entitlement, which
+    # Apple has to grant to the team first; a profile without it fails to
+    # sign an app that asks for it. Until it's granted the app is signed with
+    # Veyra.entitlements (no CarPlay); once it is, set this to VeyraCarPlay
+    # (and regenerate the provisioning profiles). See README "CarPlay".
+    VEYRA_ENTITLEMENTS: Veyra
 targets:
   Veyra:
     type: application
@@ -30,10 +37,41 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: au.com.sharpblue.veyra
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_ENTITLEMENTS: App/$(VEYRA_ENTITLEMENTS).entitlements
+      configs:
+        # Release is what CI archives for TestFlight: it signs with the
+        # distribution certificate and App Store profile the workflow imports.
+        # Debug keeps automatic signing for building to a device from Xcode.
+        Release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: Veyra App Store
     info:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Veyra
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.music
         UILaunchScreen: {}
+        # Keeps playing with the screen off, and in the car.
+        UIBackgroundModes: [audio]
+        # The server may be given as plain http (e.g. http://192.168.18.7:4040
+        # on the home network); AVPlayer and cover art go through ATS.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: Veyra connects to your AirSonic server on your local network.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Phone
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).PhoneSceneDelegate
+            CPTemplateApplicationSceneSessionRoleApplication:
+              - UISceneConfigurationName: CarPlay
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait

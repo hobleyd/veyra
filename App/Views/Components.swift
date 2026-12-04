@@ -1,0 +1,220 @@
+import SwiftUI
+
+final class HostingController: UIHostingController<RootView> {
+    init() { super.init(rootView: RootView()) }
+    @MainActor required dynamic init?(coder: NSCoder) { super.init(coder: coder, rootView: RootView()) }
+}
+
+/// Cover art: the downloaded file if there is one, else from the server.
+struct CoverImage: View {
+    var path: String?
+    var url: String?
+    var size: CGFloat = 48
+    var corner: CGFloat = 6
+    var symbol = "music.note"
+
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Rectangle().fill(.quaternary)
+                Image(systemName: symbol)
+                    .font(.system(size: size * 0.4))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .task(id: (path ?? "") + (url ?? "")) {
+            image = Artwork.cached(path: path, url: url)
+            if image == nil { image = await Artwork.image(path: path, url: url) }
+        }
+    }
+}
+
+struct SongRow: View {
+    let song: Song
+    var showCover = true
+    var showTrack = false
+    @ObservedObject private var player = Player.shared
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if showTrack {
+                Text(song.track.map(String.init) ?? "")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, alignment: .trailing)
+            } else if showCover {
+                CoverImage(path: song.coverPath, url: song.coverUrl, size: 44)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(song.title)
+                    .lineLimit(1)
+                    .foregroundStyle(player.current?.id == song.id ? Color.accentColor : .primary)
+                if !showTrack, !song.subtitle.isEmpty {
+                    Text(song.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 4)
+            if song.isDownloaded {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Downloaded")
+            }
+            Text(Format.duration(song.duration))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext(song) }
+            Button("Add to Queue", systemImage: "text.append") { player.addToQueue([song]) }
+        }
+    }
+}
+
+/// A row for an album, artist or playlist.
+struct CollectionRow: View {
+    var title: String
+    var subtitle: String?
+    var coverPath: String?
+    var coverUrl: String?
+    var symbol = "square.stack"
+    var synced = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            CoverImage(path: coverPath, url: coverUrl, size: 52, symbol: symbol)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).lineLimit(1)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer()
+            if synced {
+                Image(systemName: "arrow.down.circle.fill")
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityLabel("Syncing to this phone")
+            }
+        }
+    }
+}
+
+/// Play and Shuffle, side by side, at the top of a list of songs.
+struct PlayButtons: View {
+    let songs: [Song]
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button {
+                Player.shared.play(songs)
+            } label: {
+                Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
+            }
+            Button {
+                Player.shared.play(songs, shuffled: true)
+            } label: {
+                Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .disabled(songs.isEmpty)
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+        .listRowSeparator(.hidden)
+    }
+}
+
+/// "Sync to iPhone" / "Synced" toggle for something on the server.
+struct SyncToggle: View {
+    let kind: String
+    let ref: String
+    let name: String
+    var subtitle: String?
+    var coverArt: String?
+    @Binding var syncedId: Int?
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        Button {
+            Task { await toggle() }
+        } label: {
+            if busy {
+                ProgressView()
+            } else if syncedId != nil {
+                Label("Synced", systemImage: "arrow.down.circle.fill")
+            } else {
+                Label("Sync", systemImage: "arrow.down.circle")
+            }
+        }
+        .disabled(busy)
+        .accessibilityHint(syncedId != nil ? "Removes the downloaded copy" : "Downloads it to this phone")
+        .alert("Couldn't change sync", isPresented: .constant(error != nil)) {
+            Button("OK") { error = nil }
+        } message: {
+            Text(error ?? "")
+        }
+    }
+
+    private func toggle() async {
+        busy = true
+        defer { busy = false }
+        do {
+            if let id = syncedId {
+                try await SyncMonitor.shared.remove(itemId: id)
+                syncedId = nil
+            } else {
+                syncedId = try await SyncMonitor.shared.add(
+                    kind: kind, ref: ref, name: name, subtitle: subtitle, coverArt: coverArt)
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+/// Loads something from the engine, showing progress and errors.
+struct Loader<T, Content: View>: View {
+    let load: () async throws -> T
+    var reloadKey: Int = 0
+    @ViewBuilder let content: (T) -> Content
+
+    @State private var value: T?
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            if let value {
+                content(value)
+            } else if let error {
+                ContentUnavailableView {
+                    Label("Couldn't load", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(error)
+                } actions: {
+                    Button("Try Again") { Task { await run() } }
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task(id: reloadKey) { await run() }
+        .refreshable { await run() }
+    }
+
+    private func run() async {
+        do {
+            value = try await load()
+            error = nil
+        } catch {
+            if value == nil { self.error = error.localizedDescription }
+        }
+    }
+}
