@@ -8,6 +8,7 @@
 
 pub mod analysis;
 pub mod api;
+pub mod cycle;
 pub mod db;
 pub mod error;
 pub mod ffi;

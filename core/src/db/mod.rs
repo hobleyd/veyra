@@ -261,6 +261,11 @@ impl Db {
         Ok(())
     }
 
+    /// Whether songs are levelled to the same loudness (on unless turned off).
+    pub fn levelling(&self) -> bool {
+        self.setting("levelling").ok().flatten().as_deref() != Some("0")
+    }
+
     /// The download bitrate cap (kbps), 0 for the original files.
     pub fn max_bitrate(&self) -> u32 {
         self.setting("max_bitrate").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0)

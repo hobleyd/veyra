@@ -3,10 +3,14 @@
 //! Every song is decoded once, after it's downloaded, and measured the way
 //! broadcasters do (EBU R128 integrated loudness, plus true peak). Playback
 //! then turns each song up or down to the same target, so a quiet 1970s
-//! master and a loud 2000s one sound equally loud. The gain is capped so the
-//! song's loudest moment stays under the ceiling: levelling never clips,
-//! which means a very dynamic quiet song may end up a little under the target
-//! rather than distorted.
+//! master and a loud 2000s one sound equally loud.
+//!
+//! Turning a quiet song up can push its peaks past full scale. The player's
+//! limiter (App/Core/AudioTap.swift) catches those moments, so the gain may
+//! ask it for up to [`LIMITER_RANGE_DB`] of peak reduction; beyond that the
+//! gain is capped instead, because heavier limiting audibly squashes the
+//! music. So a very dynamic, very quiet song can still end up a little under
+//! the target, but never distorted.
 //!
 //! The same pass records a waveform overview (the loudest sample in each of
 //! [`WAVEFORM_BINS`] slices) for the Now Playing scrubber.
@@ -30,6 +34,9 @@ use std::sync::atomic::AtomicBool;
 pub const TARGET_LUFS: f64 = -16.0;
 /// The loudest a levelled song's true peak may be (dBTP).
 pub const PEAK_CEILING_DB: f64 = -1.0;
+/// How far past the ceiling a song's peaks may be pushed for the player's
+/// limiter to bring back down (dB).
+pub const LIMITER_RANGE_DB: f64 = 6.0;
 /// Never turn anything up or down by more than this.
 pub const MAX_BOOST_DB: f64 = 12.0;
 pub const MAX_CUT_DB: f64 = -24.0;
@@ -49,8 +56,8 @@ pub struct Analysis {
     pub seconds: f64,
 }
 
-/// The gain that brings `loudness` to the target without the true peak going
-/// over the ceiling.
+/// The gain that brings `loudness` to the target, with the true peak at most
+/// [`LIMITER_RANGE_DB`] over the ceiling (for the limiter to catch).
 pub fn track_gain_db(loudness: f64, peak: f64) -> f64 {
     if !loudness.is_finite() {
         // Silence (or nearly): leave it alone.
@@ -58,7 +65,7 @@ pub fn track_gain_db(loudness: f64, peak: f64) -> f64 {
     }
     let mut gain = TARGET_LUFS - loudness;
     if peak > 0.0 {
-        let headroom = PEAK_CEILING_DB - 20.0 * peak.log10();
+        let headroom = PEAK_CEILING_DB + LIMITER_RANGE_DB - 20.0 * peak.log10();
         gain = gain.min(headroom);
     }
     gain.clamp(MAX_CUT_DB, MAX_BOOST_DB)
@@ -258,9 +265,12 @@ pub mod tests {
     }
 
     #[test]
-    fn gain_never_pushes_the_peak_over_the_ceiling() {
-        // A loud-peaked but quiet-on-average song: wants +10 dB, peak allows +1.
-        assert!((track_gain_db(-26.0, 10f64.powf(-2.0 / 20.0)) - 1.0).abs() < 1e-9);
+    fn gain_leaves_the_limiter_at_most_its_range() {
+        // A loud-peaked but quiet-on-average song: wants +10 dB; the peak
+        // (-2 dBTP) allows +1 to the ceiling, plus the limiter's 6.
+        assert!((track_gain_db(-26.0, 10f64.powf(-2.0 / 20.0)) - 7.0).abs() < 1e-9);
+        // A quiet song with room to spare reaches the target exactly.
+        assert!((track_gain_db(-20.0, 10f64.powf(-12.0 / 20.0)) - 4.0).abs() < 1e-9);
         // A loud master is turned down.
         assert!((track_gain_db(-8.0, 1.0) - (-8.0)).abs() < 1e-9);
         // Silence is left alone; extremes are clamped.
@@ -268,7 +278,7 @@ pub mod tests {
         assert_eq!(track_gain_db(-60.0, 0.001), MAX_BOOST_DB);
         let a = measure(-6.0);
         let peak_after = 20.0 * a.peak.log10() + a.gain_db;
-        assert!(peak_after <= PEAK_CEILING_DB + 1e-6);
+        assert!(peak_after <= PEAK_CEILING_DB + LIMITER_RANGE_DB + 1e-6);
     }
 
     #[test]

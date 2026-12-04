@@ -93,3 +93,73 @@ fn smart_lists_save_and_delete() {
     core.call("smart_delete", &json!({"id": id})).unwrap();
     assert!(core.call("sync_items", &json!({})).unwrap().as_array().unwrap().is_empty());
 }
+
+#[test]
+fn synced_songs_are_measured_and_levelled() {
+    let (s, core, dir) = core();
+    s.reply("ping", &ok(""));
+    s.reply(
+        "getAlbum",
+        &ok(r#""album":{"id":"al1","name":"Tones","song":[
+            {"id":"loud","title":"Loud","suffix":"wav","albumId":"al1"},
+            {"id":"quiet","title":"Quiet","suffix":"wav","albumId":"al1"}
+        ]}"#),
+    );
+    let wav = |name: &str, dbfs: f64| {
+        let p = dir.0.join(name);
+        crate::analysis::tests::write_sine_wav(&p, 1000.0, dbfs, 3.0);
+        std::fs::read(p).unwrap()
+    };
+    s.file("stream", &["id=loud"], &wav("l.wav", -10.0), "audio/wav");
+    s.file("stream", &["id=quiet"], &wav("q.wav", -22.0), "audio/wav");
+    core.call("sync_add", &json!({"kind":"album","ref":"al1","name":"Tones"})).unwrap();
+    core.call("sync_start", &json!({})).unwrap();
+    core.wait_for_sync();
+    let loud = core.call("song_analysis", &json!({"id":"loud"})).unwrap();
+    let quiet = core.call("song_analysis", &json!({"id":"quiet"})).unwrap();
+    let gain = |v: &Value| v["gainDb"].as_f64().unwrap();
+    assert!((gain(&quiet) - gain(&loud) - 12.0).abs() < 0.2, "{loud} {quiet}");
+    assert_eq!(quiet["waveform"].as_array().unwrap().len(), crate::analysis::WAVEFORM_BINS);
+    assert_eq!(core.call("song_analysis", &json!({"id":"nope"})).unwrap(), Value::Null);
+    // Levelling can be turned off and is on by default.
+    assert_eq!(core.call("levelling", &json!({})).unwrap(), json!(true));
+    core.call("set_levelling", &json!({"on": false})).unwrap();
+    assert_eq!(core.call("settings", &json!({})).unwrap()["levelling"], json!(false));
+}
+
+#[test]
+fn shuffle_cycle_survives_a_restart() {
+    let dir = TempDir::new();
+    let songs: Vec<String> = (0..6).map(|i| format!("s{i}")).collect();
+    let order = |core: &Core, start: Option<&str>| -> Vec<String> {
+        let mut args = json!({"collection": "playlist:p1", "songIds": songs});
+        if let Some(s) = start {
+            args["start"] = json!(s);
+        }
+        let v = core.call("cycle_order", &args).unwrap();
+        serde_json::from_value(v["order"].clone()).unwrap()
+    };
+    let played: Vec<String> = {
+        let core = Core::with_transport(&dir.0, FakeServer::new()).unwrap();
+        let first = order(&core, None);
+        assert_eq!(first.len(), 6);
+        for id in &first[..4] {
+            core.call("cycle_played", &json!({"collection": "playlist:p1", "id": id})).unwrap();
+        }
+        first[..4].to_vec()
+        // The engine is dropped here: the app quits.
+    };
+    let core = Core::with_transport(&dir.0, FakeServer::new()).unwrap();
+    let rest = order(&core, None);
+    assert_eq!(rest.len(), 2, "only the two unplayed songs remain");
+    assert!(rest.iter().all(|s| !played.contains(s)));
+    for id in &rest {
+        core.call("cycle_played", &json!({"collection": "playlist:p1", "id": id})).unwrap();
+    }
+    // Everything played: a new cycle of all six, not opening with the last.
+    let v = core.call("cycle_order", &json!({"collection": "playlist:p1", "songIds": songs})).unwrap();
+    assert_eq!(v["newCycle"], json!(true));
+    let next: Vec<String> = serde_json::from_value(v["order"].clone()).unwrap();
+    assert_eq!(next.len(), 6);
+    assert_ne!(next[0], rest[1]);
+}

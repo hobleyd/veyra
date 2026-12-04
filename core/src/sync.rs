@@ -7,6 +7,7 @@
 //! network lost) loses at most the song in flight and the next one carries on
 //! from there.
 
+use crate::analysis;
 use crate::db::{now, Db};
 use crate::error::{Error, Result};
 use crate::model::Song;
@@ -110,7 +111,11 @@ impl Syncer {
         std::fs::create_dir_all(self.data_dir.join("music"))?;
         std::fs::create_dir_all(self.data_dir.join("covers"))?;
 
-        self.client.ping()?;
+        if let Err(e) = self.client.ping() {
+            // Offline: still measure what's already on the phone.
+            self.analyze_songs()?;
+            return Err(e);
+        }
         self.flush_scrobbles();
         self.refresh_items()?;
         self.check_cancel()?;
@@ -118,6 +123,7 @@ impl Syncer {
         self.clean()?;
         let (fetched, failed) = self.download_songs()?;
         self.download_covers()?;
+        self.analyze_songs()?;
         self.clean()?;
 
         Ok(match (fetched, failed) {
@@ -254,6 +260,32 @@ impl Syncer {
         std::fs::rename(&part, self.data_dir.join(&rel))?;
         self.db.lock().unwrap().mark_downloaded(&song.id, &rel, bytes, content_type.as_deref())?;
         Ok(bytes)
+    }
+
+    /// Measures loudness and the waveform of every downloaded song not yet
+    /// measured. A song that can't be decoded is marked and skipped; it plays
+    /// at its own level.
+    fn analyze_songs(&self) -> Result<()> {
+        let todo = self.db.lock().unwrap().songs_to_analyze()?;
+        if todo.is_empty() {
+            return Ok(());
+        }
+        self.set(|s| {
+            s.phase = "analyzing".into();
+            s.done = 0;
+            s.total = todo.len() as u32;
+            s.current = None;
+        });
+        for (id, rel) in todo {
+            self.check_cancel()?;
+            match analysis::analyze(&self.data_dir.join(&rel), &self.cancel) {
+                Ok(a) => self.db.lock().unwrap().set_analysis(&id, &a)?,
+                Err(e) if e.is_cancelled() => return Err(e),
+                Err(_) => self.db.lock().unwrap().set_analysis_failed(&id)?,
+            }
+            self.set(|s| s.done += 1);
+        }
+        Ok(())
     }
 
     fn download_covers(&self) -> Result<()> {

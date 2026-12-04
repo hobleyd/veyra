@@ -59,6 +59,7 @@ fn settings(core: &Core) -> Result<Value> {
         "url": db.setting("url")?,
         "username": db.setting("username")?,
         "maxBitrate": db.max_bitrate(),
+        "levelling": db.levelling(),
         "configured": core.client.read().unwrap().is_some(),
     }))
 }
