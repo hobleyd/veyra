@@ -80,25 +80,33 @@ final class Player: ObservableObject {
 
     /// Replaces the queue and starts playing.
     func play(_ songs: [Song], startAt: Int = 0, shuffled: Bool = false) {
-        let playable = songs.filter { $0.playbackURL != nil }
+        // Positions, not values: a playlist can hold the same song twice.
+        var playable: [Song] = []
+        var startPos = 0
+        for (i, song) in songs.enumerated() where song.playbackURL != nil {
+            if i <= startAt { startPos = playable.count }
+            playable.append(song)
+        }
         guard !playable.isEmpty else {
             lastError = "Nothing here can be played offline yet. Sync it first."
             return
         }
-        let start = songs.indices.contains(startAt) ? songs[startAt] : playable[0]
         original = playable
         shuffle = shuffled
         if shuffled {
-            var rest = playable.shuffled()
-            if startAt > 0, let i = rest.firstIndex(of: start) {
-                rest.swapAt(0, i)
+            if startAt > 0 {
+                var rest = playable
+                let first = rest.remove(at: startPos)
+                queue = [first] + rest.shuffled()
+            } else {
+                queue = playable.shuffled()
             }
-            queue = rest
             index = 0
         } else {
             queue = playable
-            index = playable.firstIndex(of: start) ?? 0
+            index = startPos
         }
+        publishModes()
         load(play: true)
     }
 
@@ -106,7 +114,7 @@ final class Player: ObservableObject {
         guard song.playbackURL != nil else { return }
         if queue.isEmpty { play([song]); return }
         queue.insert(song, at: index + 1)
-        original.append(song)
+        if shuffle { original.append(song) } else { original = queue }
         save()
     }
 
@@ -193,7 +201,7 @@ final class Player: ObservableObject {
             queue = original
             index = original.firstIndex(of: now) ?? 0
         }
-        MPRemoteCommandCenter.shared().changeShuffleModeCommand.currentShuffleType = on ? .items : .off
+        publishModes()
         save()
     }
 
@@ -203,28 +211,58 @@ final class Player: ObservableObject {
 
     func setRepeat(_ mode: RepeatMode) {
         repeatMode = mode
-        MPRemoteCommandCenter.shared().changeRepeatModeCommand.currentRepeatType =
-            mode == .off ? .off : mode == .all ? .all : .one
+        publishModes()
         save()
+    }
+
+    /// Shows shuffle and repeat as they are on the lock screen and CarPlay.
+    private func publishModes() {
+        let c = MPRemoteCommandCenter.shared()
+        c.changeShuffleModeCommand.currentShuffleType = shuffle ? .items : .off
+        c.changeRepeatModeCommand.currentRepeatType = repeatMode == .off ? .off : repeatMode == .all ? .all : .one
     }
 
     func removeFromQueue(at offsets: IndexSet) {
         let removingCurrent = offsets.contains(index)
         let before = offsets.filter { $0 < index }.count
+        let removed = offsets.map { queue[$0] }
         queue.remove(atOffsets: offsets)
+        // Keep the unshuffled order in step, so turning shuffle off doesn't
+        // bring removed songs back.
+        if shuffle {
+            for song in removed {
+                if let i = original.firstIndex(of: song) { original.remove(at: i) }
+            }
+        } else {
+            original = queue
+        }
         if queue.isEmpty {
             stop()
             return
         }
-        index = max(0, min(index - before, queue.count - 1))
-        if removingCurrent { load(play: isPlaying) }
+        let newIndex = index - before
+        if removingCurrent && newIndex >= queue.count {
+            // The current song was the last: stop at the end, as a queue
+            // running out does, rather than jumping back.
+            index = queue.count - 1
+            load(play: false)
+            player.seek(to: .zero)
+            pause()
+        } else {
+            index = max(0, min(newIndex, queue.count - 1))
+            if removingCurrent { load(play: isPlaying) }
+        }
         save()
     }
 
     func moveInQueue(from: IndexSet, to: Int) {
-        guard let now = current else { return }
+        guard current != nil else { return }
+        // Follow the current song by position (it may be in the queue twice).
+        var positions = Array(queue.indices)
+        positions.move(fromOffsets: from, toOffset: to)
         queue.move(fromOffsets: from, toOffset: to)
-        index = queue.firstIndex(of: now) ?? 0
+        index = positions.firstIndex(of: index) ?? 0
+        if !shuffle { original = queue }
         save()
     }
 
@@ -454,6 +492,7 @@ final class Player: ObservableObject {
         shuffle = saved.shuffle
         repeatMode = saved.repeatMode
         duration = Double(current?.duration ?? 0)
+        publishModes()
         updateNowPlaying()
     }
 }

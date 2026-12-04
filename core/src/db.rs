@@ -401,7 +401,7 @@ impl Db {
         let mut st = self.conn.prepare(
             "select coalesce(s.album_id, s.album), coalesce(max(s.album), 'Unknown album'), max(s.artist),
                     max(s.artist_id), max(s.year), max(s.cover_art), count(*)
-             from songs s where s.local_file is not null and (?1 is null or s.artist_id = ?1)
+             from songs s where s.local_file is not null and (?1 is null or coalesce(s.artist_id, s.artist) = ?1)
              group by coalesce(s.album_id, s.album)
              order by case when ?1 is null then max(s.album) else max(s.year) end collate nocase, max(s.album) collate nocase",
         )?;

@@ -1,4 +1,5 @@
 import AVFoundation
+import CarPlay
 import UIKit
 
 @main
@@ -38,6 +39,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     ) -> UISceneConfiguration {
         if connectingSceneSession.role == .carTemplateApplication {
             let config = UISceneConfiguration(name: "CarPlay", sessionRole: connectingSceneSession.role)
+            config.sceneClass = CPTemplateApplicationScene.self
             config.delegateClass = CarPlaySceneDelegate.self
             return config
         }

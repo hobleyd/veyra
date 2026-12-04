@@ -295,7 +295,12 @@ pub fn songs_for(client: &Client, db: &Mutex<Db>, kind: &str, reference: &str) -
         "artist" => {
             let mut out = Vec::new();
             for album in client.artist(reference)?.children {
-                out.extend(client.album(&album.id)?.children);
+                match client.album(&album.id) {
+                    Ok(a) => out.extend(a.children),
+                    // Removed since the artist was listed: skip just that album.
+                    Err(e) if e.code == Some(70) => continue,
+                    Err(e) => return Err(e),
+                }
             }
             Ok(out)
         }

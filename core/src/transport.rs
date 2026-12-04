@@ -33,8 +33,9 @@ impl HttpTransport {
         let config = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_recv_response(Some(Duration::from_secs(90)))
-            // A stalled transfer gives up instead of hanging a sync forever.
-            .timeout_recv_body(Some(Duration::from_secs(600)))
+            // A transfer that stalls for a minute gives up instead of hanging
+            // the sync, however long a big file takes in total.
+            .timeout_per_read(Some(Duration::from_secs(60)))
             .user_agent(concat!("Veyra/", env!("CARGO_PKG_VERSION")))
             .build();
         HttpTransport { agent: config.into() }

@@ -22,6 +22,9 @@ pub struct Core {
     transport: Arc<dyn Transport>,
     status: Arc<Mutex<SyncStatus>>,
     cancel: Arc<AtomicBool>,
+    /// Set when a sync is asked for while one is running, so it goes round
+    /// again and picks up what was added meanwhile.
+    rerun: Arc<AtomicBool>,
 }
 
 fn arg<T: for<'de> Deserialize<'de>>(args: &Value, key: &str) -> Result<T> {
@@ -50,6 +53,7 @@ impl Core {
             transport,
             status: Arc::new(Mutex::new(SyncStatus { phase: "idle".into(), ..Default::default() })),
             cancel: Arc::new(AtomicBool::new(false)),
+            rerun: Arc::new(AtomicBool::new(false)),
         };
         Ok(core)
     }
@@ -361,7 +365,10 @@ impl Core {
     /// Deletes files nothing wants straight away, unless a sync is running
     /// (it cleans up itself when it finishes, and might be mid-file).
     fn clean_if_idle(&self) -> Result<()> {
-        if !self.status.lock().unwrap().running {
+        // Holding the status lock keeps a sync from starting (and writing its
+        // first .part file) while the folders are swept.
+        let status = self.status.lock().unwrap();
+        if !status.running {
             sync::clean(&self.db, &self.data_dir)?;
         }
         Ok(())
@@ -372,11 +379,13 @@ impl Core {
         {
             let mut s = self.status.lock().unwrap();
             if s.running {
+                self.rerun.store(true, Ordering::Relaxed);
                 return Ok(());
             }
             s.running = true;
         }
         self.cancel.store(false, Ordering::Relaxed);
+        self.rerun.store(false, Ordering::Relaxed);
         let syncer = Syncer {
             db: self.db.clone(),
             client,
@@ -386,10 +395,18 @@ impl Core {
             max_bitrate: self.max_bitrate(),
         };
         let status = self.status.clone();
+        let rerun = self.rerun.clone();
         std::thread::Builder::new()
             .name("veyra-sync".into())
             .spawn(move || {
-                let outcome = syncer.run();
+                let mut outcome = syncer.run();
+                // Something was added while it ran: go round again for it.
+                while outcome.as_ref().is_ok() && rerun.swap(false, Ordering::Relaxed) {
+                    outcome = syncer.run();
+                }
+                // A stopped or failed sync still deletes what was unsynced
+                // while it ran, so Library and CarPlay don't keep showing it.
+                let _ = sync::clean(&syncer.db, &syncer.data_dir);
                 sync::finish(&status, outcome);
             })
             .map_err(|e| Error::new(format!("couldn't start the sync: {e}")))?;

@@ -75,7 +75,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             }
             playlists.updateSections([
                 CPListSection(items: [shuffleAll]),
-                CPListSection(items: limit(p.filter { $0.downloaded > 0 }.map(itemRow))),
+                CPListSection(items: limit(p.filter { $0.downloaded > 0 }.map(itemRow), reserving: 1)),
             ])
             smart.updateSections([CPListSection(items: limit(s.filter { $0.downloaded > 0 }.map(itemRow)))])
             albums.updateSections([CPListSection(items: limit(a.map(albumRow)))])
@@ -83,8 +83,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         }
     }
 
-    private func limit(_ items: [CPListItem]) -> [CPListItem] {
-        Array(items.prefix(CPListTemplate.maximumItemCount))
+    /// Head units cap the rows in a list (across all its sections).
+    private func limit(_ items: [CPListItem], reserving taken: Int = 0) -> [CPListItem] {
+        Array(items.prefix(max(0, CPListTemplate.maximumItemCount - taken)))
     }
 
     private func image(_ path: String?) -> UIImage? {
@@ -131,7 +132,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             }
             let list = CPListTemplate(title: artist.name, sections: [
                 CPListSection(items: [shuffle]),
-                CPListSection(items: limit(albums.map(albumRow))),
+                CPListSection(items: limit(albums.map(albumRow), reserving: 1)),
             ])
             interfaceController?.pushTemplate(list, animated: true, completion: nil)
             done()
