@@ -6,6 +6,7 @@
 //! - `sync`: downloads and clean-up
 //! - `api` + `ffi`: what the Swift app calls
 
+pub mod analysis;
 pub mod api;
 pub mod db;
 pub mod error;

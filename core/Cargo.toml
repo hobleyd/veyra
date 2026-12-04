@@ -16,6 +16,8 @@ ureq = { version = "3", default-features = false, features = ["rustls", "json"] 
 md-5 = "0.10"
 getrandom = "0.3"
 percent-encoding = "2"
+symphonia = { version = "0.6.1", default-features = false, features = ["flac", "mp3", "aac", "isomp4", "alac", "wav", "pcm", "ogg", "vorbis"] }
+ebur128 = "0.1.11"
 
 [profile.release]
 opt-level = 3
