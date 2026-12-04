@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import UIKit
 
 extension Notification.Name {
@@ -25,12 +26,47 @@ final class SyncMonitor: ObservableObject {
 
     private var polling = false
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private let pathMonitor = NWPathMonitor()
+    private var path: NWPath?
+    private var autoStartPending = false
 
-    private init() {}
+    private init() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.path = path
+                if self.autoStartPending {
+                    self.autoStartPending = false
+                    self.autoStart()
+                }
+            }
+        }
+        pathMonitor.start(queue: .global(qos: .utility))
+    }
 
     var autoSync: Bool {
         get { UserDefaults.standard.object(forKey: "sync.auto") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "sync.auto"); objectWillChange.send() }
+    }
+
+    /// Automatic syncs wait for Wi-Fi (or any network that isn't mobile data
+    /// or a personal hotspot). Tapping Sync Now always syncs.
+    var wifiOnly: Bool {
+        get { UserDefaults.standard.object(forKey: "sync.wifiOnly") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "sync.wifiOnly"); objectWillChange.send() }
+    }
+
+    /// The sync Veyra does by itself when it opens, if the settings allow.
+    func autoStart() {
+        guard autoSync, ServerSettings.load().isComplete else { return }
+        guard let path else {
+            // The first network report hasn't arrived yet.
+            autoStartPending = true
+            return
+        }
+        guard path.status == .satisfied else { return }
+        if wifiOnly, path.isExpensive || path.isConstrained { return }
+        start()
     }
 
     func start() {

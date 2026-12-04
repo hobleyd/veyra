@@ -66,6 +66,9 @@ struct SyncView: View {
 
             Section {
                 Toggle("Sync when Veyra opens", isOn: Binding(get: { sync.autoSync }, set: { sync.autoSync = $0 }))
+                if sync.autoSync {
+                    Toggle("Only on Wi-Fi", isOn: Binding(get: { sync.wifiOnly }, set: { sync.wifiOnly = $0 }))
+                }
                 Button("Remove All Downloads", role: .destructive) { confirmRemoveAll = true }
                     .disabled(items.isEmpty || sync.status.running)
             }

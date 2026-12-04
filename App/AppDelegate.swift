@@ -13,9 +13,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         Player.configureAudioSession()
         Engine.shared.configure(from: ServerSettings.load())
         _ = Player.shared
-        if SyncMonitor.shared.autoSync, ServerSettings.load().isComplete {
-            SyncMonitor.shared.start()
-        }
+        SyncMonitor.shared.autoStart()
         return true
     }
 
