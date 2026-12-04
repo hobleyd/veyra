@@ -38,6 +38,11 @@ jobs:
           -project Veyra.xcodeproj -scheme Veyra -configuration Debug
           -destination 'generic/platform=iOS'
           CODE_SIGNING_ALLOWED=NO
+      - name: Swift unit tests
+        run: |
+          rustup target add aarch64-apple-ios-sim
+          sim=$(xcrun simctl list devices available | grep -E 'iPhone' | grep -Eo '[0-9A-F-]{36}' | head -1)
+          xcodebuild test -project Veyra.xcodeproj -scheme Veyra -destination "id=$sim" CODE_SIGNING_ALLOWED=NO
 
   # Uploads to TestFlight only; handing builds to testers is an App Store
   # Connect setting. Push-only, because pull requests don't get the secrets.

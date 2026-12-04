@@ -3,10 +3,6 @@ import Combine
 import MediaPlayer
 import UIKit
 
-enum RepeatMode: String, Codable {
-    case off, all, one
-}
-
 /// Plays a queue of songs from their downloaded files (or streams them when
 /// they haven't been synced), and keeps the lock screen, Control Centre,
 /// headphones, the car's buttons and CarPlay's Now Playing screen in step.
@@ -17,20 +13,21 @@ enum RepeatMode: String, Codable {
 final class Player: ObservableObject {
     static let shared = Player()
 
-    @Published private(set) var queue: [Song] = []
-    @Published private(set) var index = 0
+    /// The queue's rules live in PlayQueue (unit-tested); this class turns
+    /// them into sound and keeps the system's Now Playing in step.
+    @Published private(set) var state = PlayQueue()
     @Published private(set) var isPlaying = false
-    @Published private(set) var shuffle = false
-    @Published private(set) var repeatMode: RepeatMode = .off
     @Published private(set) var elapsed: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var lastError: String?
 
-    var current: Song? { queue.indices.contains(index) ? queue[index] : nil }
+    var current: Song? { state.current }
+    var queue: [Song] { state.items }
+    var index: Int { state.index }
+    var shuffle: Bool { state.shuffle }
+    var repeatMode: RepeatMode { state.repeatMode }
 
     private let player = AVPlayer()
-    /// The queue in its own order, for turning shuffle off again.
-    private var original: [Song] = []
     private var timeObserver: Any?
     private var observers: [NSObjectProtocol] = []
     private var itemStatus: NSKeyValueObservation?
@@ -80,31 +77,9 @@ final class Player: ObservableObject {
 
     /// Replaces the queue and starts playing.
     func play(_ songs: [Song], startAt: Int = 0, shuffled: Bool = false) {
-        // Positions, not values: a playlist can hold the same song twice.
-        var playable: [Song] = []
-        var startPos = 0
-        for (i, song) in songs.enumerated() where song.playbackURL != nil {
-            if i <= startAt { startPos = playable.count }
-            playable.append(song)
-        }
-        guard !playable.isEmpty else {
+        guard state.replace(with: songs, startAt: startAt, shuffled: shuffled, isPlayable: { $0.playbackURL != nil }) else {
             lastError = "Nothing here can be played offline yet. Sync it first."
             return
-        }
-        original = playable
-        shuffle = shuffled
-        if shuffled {
-            if startAt > 0 {
-                var rest = playable
-                let first = rest.remove(at: startPos)
-                queue = [first] + rest.shuffled()
-            } else {
-                queue = playable.shuffled()
-            }
-            index = 0
-        } else {
-            queue = playable
-            index = startPos
         }
         publishModes()
         load(play: true)
@@ -112,18 +87,17 @@ final class Player: ObservableObject {
 
     func playNext(_ song: Song) {
         guard song.playbackURL != nil else { return }
-        if queue.isEmpty { play([song]); return }
-        queue.insert(song, at: index + 1)
-        if shuffle { original.append(song) } else { original = queue }
-        save()
+        let wasEmpty = state.isEmpty
+        state.insertNext(song)
+        if wasEmpty { load(play: true) } else { save() }
     }
 
     func addToQueue(_ songs: [Song]) {
         let playable = songs.filter { $0.playbackURL != nil }
-        if queue.isEmpty { play(playable); return }
-        queue.append(contentsOf: playable)
-        original.append(contentsOf: playable)
-        save()
+        guard !playable.isEmpty else { return }
+        let wasEmpty = state.isEmpty
+        state.append(playable)
+        if wasEmpty { load(play: true) } else { save() }
     }
 
     func togglePlayPause() {
@@ -150,35 +124,28 @@ final class Player: ObservableObject {
     }
 
     func next() {
-        guard !queue.isEmpty else { return }
-        if index + 1 < queue.count {
-            index += 1
-        } else if repeatMode == .all {
-            index = 0
-        } else {
+        if state.advance() {
+            load(play: true)
+        } else if !state.isEmpty {
+            // End of the queue: stop on the last song, back at its start.
             pause()
-            player.seek(to: .zero)
-            return
+            seek(to: 0)
         }
-        load(play: true)
     }
 
     /// Back to the start of the song, or the previous one if it only just
     /// started.
     func previous() {
-        guard !queue.isEmpty else { return }
-        if elapsed > 3 || index == 0 {
+        guard !state.isEmpty else { return }
+        if elapsed > 3 || !state.back() {
             seek(to: 0)
         } else {
-            index -= 1
             load(play: true)
         }
     }
 
     func skip(to i: Int) {
-        guard queue.indices.contains(i) else { return }
-        index = i
-        load(play: true)
+        if state.jump(to: i) { load(play: true) }
     }
 
     func seek(to seconds: Double) {
@@ -189,18 +156,7 @@ final class Player: ObservableObject {
     }
 
     func setShuffle(_ on: Bool) {
-        guard on != shuffle else { return }
-        shuffle = on
-        guard let now = current else { return }
-        if on {
-            var rest = queue
-            rest.remove(at: index)
-            queue = [now] + rest.shuffled()
-            index = 0
-        } else {
-            queue = original
-            index = original.firstIndex(of: now) ?? 0
-        }
+        state.setShuffle(on)
         publishModes()
         save()
     }
@@ -210,7 +166,7 @@ final class Player: ObservableObject {
     }
 
     func setRepeat(_ mode: RepeatMode) {
-        repeatMode = mode
+        state.repeatMode = mode
         publishModes()
         save()
     }
@@ -223,54 +179,29 @@ final class Player: ObservableObject {
     }
 
     func removeFromQueue(at offsets: IndexSet) {
-        let removingCurrent = offsets.contains(index)
-        let before = offsets.filter { $0 < index }.count
-        let removed = offsets.map { queue[$0] }
-        queue.remove(atOffsets: offsets)
-        // Keep the unshuffled order in step, so turning shuffle off doesn't
-        // bring removed songs back.
-        if shuffle {
-            for song in removed {
-                if let i = original.firstIndex(of: song) { original.remove(at: i) }
-            }
-        } else {
-            original = queue
-        }
-        if queue.isEmpty {
+        switch state.remove(at: offsets) {
+        case .emptied:
             stop()
             return
-        }
-        let newIndex = index - before
-        if removingCurrent && newIndex >= queue.count {
-            // The current song was the last: stop at the end, as a queue
-            // running out does, rather than jumping back.
-            index = queue.count - 1
+        case .reachedEnd:
             load(play: false)
-            player.seek(to: .zero)
             pause()
-        } else {
-            index = max(0, min(newIndex, queue.count - 1))
-            if removingCurrent { load(play: isPlaying) }
+        case .currentReplaced:
+            load(play: isPlaying)
+        case .currentKept:
+            break
         }
         save()
     }
 
     func moveInQueue(from: IndexSet, to: Int) {
-        guard current != nil else { return }
-        // Follow the current song by position (it may be in the queue twice).
-        var positions = Array(queue.indices)
-        positions.move(fromOffsets: from, toOffset: to)
-        queue.move(fromOffsets: from, toOffset: to)
-        index = positions.firstIndex(of: index) ?? 0
-        if !shuffle { original = queue }
+        state.move(from: from, to: to)
         save()
     }
 
     func stop() {
         player.replaceCurrentItem(with: nil)
-        queue = []
-        original = []
-        index = 0
+        state.clear()
         isPlaying = false
         elapsed = 0
         duration = 0
@@ -284,8 +215,7 @@ final class Player: ObservableObject {
         guard let song = current else { return }
         guard let url = song.playbackURL else {
             // Offline and not downloaded: move on rather than stop dead.
-            if index + 1 < queue.count {
-                index += 1
+            if state.advance() {
                 load(play: play)
             } else {
                 lastError = "“\(song.title)” isn't downloaded."
@@ -465,12 +395,8 @@ final class Player: ObservableObject {
     // MARK: - Remembering the queue
 
     private struct Saved: Codable {
-        var queue: [Song]
-        var original: [Song]
-        var index: Int
+        var queue: PlayQueue
         var elapsed: Double
-        var shuffle: Bool
-        var repeatMode: RepeatMode
     }
 
     private var saveURL: URL { Engine.shared.dataDir.appendingPathComponent("queue.json") }
@@ -479,8 +405,7 @@ final class Player: ObservableObject {
     func save(force: Bool = false) {
         guard force || Date().timeIntervalSince(lastSave) > 2 else { return }
         lastSave = Date()
-        let saved = Saved(queue: queue, original: original, index: index, elapsed: elapsed,
-                          shuffle: shuffle, repeatMode: repeatMode)
+        let saved = Saved(queue: state, elapsed: elapsed)
         let url = saveURL
         // Off the main thread: "Shuffle Everything" can queue thousands of songs.
         saveQueue.async {
@@ -495,13 +420,9 @@ final class Player: ObservableObject {
     private func restore() {
         guard let data = try? Data(contentsOf: saveURL),
               let saved = try? JSONDecoder().decode(Saved.self, from: data),
-              saved.queue.indices.contains(saved.index) else { return }
-        queue = saved.queue
-        original = saved.original.isEmpty ? saved.queue : saved.original
-        index = saved.index
+              saved.queue.isValid, !saved.queue.isEmpty else { return }
+        state = saved.queue
         elapsed = saved.elapsed
-        shuffle = saved.shuffle
-        repeatMode = saved.repeatMode
         duration = Double(current?.duration ?? 0)
         publishModes()
         updateNowPlaying()

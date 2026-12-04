@@ -26,7 +26,8 @@ plays anywhere, including in the car through CarPlay.
 
     core/      the engine, in Rust: Subsonic API, the phone's library (SQLite), smart lists, sync
     App/       the iOS app, in Swift: SwiftUI screens, the player, CarPlay
-    tools/     icon generator and the install-to-iPhone script
+    Tests/     the app's unit tests (the play queue's rules)
+    tools/     icon generator, install-to-iPhone and simulator scripts, a mock AirSonic server
 
 The Swift app links the engine as a static library and talks to it through a single C function
 (`vy_call(method, json)`, see `core/include/veyra_core.h` and `core/src/api.rs`), the same
@@ -49,7 +50,9 @@ You need Rust (via rustup) with the iOS targets, Xcode 26 or later, and XcodeGen
 
 Xcode builds the engine itself in a build phase (`scripts/build-rust.sh`).
 
-    cd core && cargo test        # the engine's tests
+    cd core && cargo test        # the engine's tests (Rust)
+    xcodebuild test -project Veyra.xcodeproj -scheme Veyra \
+      -destination 'platform=iOS Simulator,name=iPhone 18 Pro'   # the app's tests (Swift)
 
 To put it on your iPhone:
 

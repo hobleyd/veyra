@@ -79,3 +79,23 @@ targets:
                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+  VeyraTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: Veyra
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: au.com.sharpblue.veyra.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Veyra.app/Veyra
+        BUNDLE_LOADER: $(TEST_HOST)
+schemes:
+  Veyra:
+    build:
+      targets:
+        Veyra: all
+        VeyraTests: [test]
+    test:
+      targets: [VeyraTests]
