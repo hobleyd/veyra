@@ -66,8 +66,8 @@ fake. Tests run at three levels:
 - XCTest covers the queue rules and the view models.
 - A contract test drives the real engine through the typed Swift service.
 
-The server is `https://airsonic.sharpblue.com.au` (the `airsonic` container from `../ansible`,
-Subsonic API 1.15.0) unless you change it in Settings. It signs in with Subsonic token
+Enter your AirSonic (or any Subsonic API 1.15.0) server address, username and password in
+Settings. It signs in with Subsonic token
 authentication. The password is kept in the Keychain and is readable after the phone's first
 unlock, so CarPlay can sync and stream with the phone locked. It never goes over the wire.
 

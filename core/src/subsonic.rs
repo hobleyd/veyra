@@ -1,5 +1,4 @@
-//! Client for the Subsonic REST API that AirSonic speaks (1.15.0 on
-//! airsonic.sharpblue.com.au). Uses token authentication: the password itself
+//! Client for the Subsonic REST API that AirSonic speaks (1.15.0). Uses token authentication: the password itself
 //! never goes over the wire, only md5(password + salt).
 
 use crate::error::{Error, Result};
@@ -24,7 +23,7 @@ fn enc(s: &str) -> String {
 
 #[derive(Clone)]
 pub struct Credentials {
-    /// e.g. `https://airsonic.sharpblue.com.au`, with or without a trailing
+    /// e.g. `https://music.example.com`, with or without a trailing
     /// slash or path prefix.
     pub url: String,
     pub username: String,

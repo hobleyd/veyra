@@ -5,9 +5,6 @@ import Security
 /// UserDefaults; the password in the Keychain, readable after the first
 /// unlock so CarPlay can sync and stream with the phone locked in a pocket.
 struct ServerSettings: Equatable {
-    static let defaultURL = "https://airsonic.sharpblue.com.au"
-    static let defaultUsername = "david.hobley"
-
     var url: String
     var username: String
     var password: String
@@ -25,9 +22,9 @@ struct ServerSettings: Equatable {
         }
         #endif
         let d = UserDefaults.standard
-        let username = d.string(forKey: "server.username") ?? defaultUsername
+        let username = d.string(forKey: "server.username") ?? ""
         return ServerSettings(
-            url: d.string(forKey: "server.url") ?? defaultURL,
+            url: d.string(forKey: "server.url") ?? "",
             username: username,
             password: Keychain.password(for: username) ?? ""
         )

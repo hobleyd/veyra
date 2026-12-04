@@ -6,7 +6,7 @@
 //!   ... cargo run --example probe -- sync playlist <id>      (downloads into ./probe-data)
 //!   cargo run --release --example probe -- analyze FILE...    (loudness; no server needed)
 //!
-//! VEYRA_URL defaults to https://airsonic.sharpblue.com.au.
+//! Set VEYRA_URL, VEYRA_USER and VEYRA_PASSWORD for the server commands.
 
 use serde_json::{json, Value};
 use veyra_core::api::Core;
@@ -28,7 +28,7 @@ fn main() {
         }
         return;
     }
-    let url = std::env::var("VEYRA_URL").unwrap_or_else(|_| "https://airsonic.sharpblue.com.au".into());
+    let url = std::env::var("VEYRA_URL").expect("set VEYRA_URL");
     let user = std::env::var("VEYRA_USER").expect("set VEYRA_USER");
     let pass = std::env::var("VEYRA_PASSWORD").expect("set VEYRA_PASSWORD");
     let core = Core::open("probe-data").expect("open");
