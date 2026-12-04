@@ -156,7 +156,7 @@ impl Syncer {
                 Err(e) if e.code == Some(70) => {
                     let db = self.db.lock().unwrap();
                     db.set_item_error(item.id, &e.message)?;
-                    db.conn.execute("delete from item_songs where item_id = ?", [item.id])?;
+                    db.clear_item_songs(item.id)?;
                 }
                 Err(e) => {
                     self.db.lock().unwrap().set_item_error(item.id, &e.message)?;
@@ -330,10 +330,7 @@ pub fn clean(db: &Mutex<Db>, data_dir: &Path) -> Result<()> {
     let known: std::collections::HashSet<String> = {
         let db = db.lock().unwrap();
         let mut k: std::collections::HashSet<String> = db.local_files()?.into_iter().map(|(_, f)| f).collect();
-        let mut st = db.conn.prepare("select local_file from covers")?;
-        for f in st.query_map([], |r| r.get::<_, String>(0))? {
-            k.insert(f?);
-        }
+        k.extend(db.cover_files()?);
         k
     };
     for dir in ["music", "covers"] {

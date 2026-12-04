@@ -28,6 +28,8 @@ final class Player: ObservableObject {
     var repeatMode: RepeatMode { state.repeatMode }
 
     private let player = AVPlayer()
+    /// Levelling and metering; shared with the real-time tap.
+    let tapState = TapState()
     private var timeObserver: Any?
     private var observers: [NSObjectProtocol] = []
     private var itemStatus: NSKeyValueObservation?
@@ -239,6 +241,11 @@ final class Player: ObservableObject {
                 if d.isFinite, d > 0 { self.duration = d; self.updateNowPlaying() }
             }
         }
+        #if DEBUG
+        if let g = ProcessInfo.processInfo.environment["VEYRA_DEBUG_GAIN"].flatMap(Double.init) { tapState.set(gainDB: g) }
+        #endif
+        let state = tapState
+        Task { await AudioTap.attach(to: item, state: state) }
         player.replaceCurrentItem(with: item)
         elapsed = seconds
         duration = Double(song.duration ?? 0)
@@ -269,7 +276,10 @@ final class Player: ObservableObject {
         guard t.isFinite else { return }
         elapsed = t
         #if DEBUG
-        if Int(t * 2) % 10 == 0 { print("[veyra] playing \(current?.suffix ?? "?") \(current?.title ?? "") at \(Int(t))s of \(Int(duration))s, file: \(current?.isDownloaded == true)") }
+        if Int(t * 2) % 10 == 0 {
+            let db = { (x: Float) in x > 0 ? String(format: "%.1f", 20 * log10(x)) : "-inf" }
+            print("[veyra] playing \(current?.suffix ?? "?") \(current?.title ?? "") at \(Int(t))s of \(Int(duration))s, file: \(current?.isDownloaded == true) tap buffers \(tapState.buffers.load(ordering: .relaxed)) rms \(db(tapState.currentRMS)) dB peak \(db(tapState.currentPeak)) dB limiter \(db(tapState.currentReduction)) dB")
+        }
         #endif
         scrobbleIfDue(force: false)
         if Date().timeIntervalSince(lastSave) > 15 { save() }

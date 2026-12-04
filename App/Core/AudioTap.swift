@@ -1,0 +1,150 @@
+import AVFoundation
+import MediaToolbox
+import Synchronization
+
+/// Shared between the main thread and the real-time audio thread. Only
+/// atomics cross between them: the audio thread can't take locks or
+/// allocate.
+final class TapState: @unchecked Sendable {
+    /// Linear gain, as Float bits. Written by the main thread.
+    let gain = Atomic<UInt32>(Float(1).bitPattern)
+    /// Whether to level at all (Settings), as 0/1.
+    let enabled = Atomic<UInt32>(1)
+    /// Output level of the latest buffer (RMS and peak, linear), as Float bits.
+    let rms = Atomic<UInt32>(0)
+    let peak = Atomic<UInt32>(0)
+    /// How much the limiter is pulling down right now (linear, 1 = not at all).
+    let reduction = Atomic<UInt32>(Float(1).bitPattern)
+    /// Count of buffers processed, so tests and logs can tell it's running.
+    let buffers = Atomic<UInt64>(0)
+
+    // Touched only by the audio thread.
+    fileprivate var isFloat = false
+    fileprivate var envelope: Float = 1
+    fileprivate var releaseCoefficient: Float = 0.9995
+
+    func set(gainDB: Double) {
+        gain.store(Float(pow(10, gainDB / 20)).bitPattern, ordering: .relaxed)
+    }
+
+    var currentRMS: Float { Float(bitPattern: rms.load(ordering: .relaxed)) }
+    var currentPeak: Float { Float(bitPattern: peak.load(ordering: .relaxed)) }
+    var currentReduction: Float { Float(bitPattern: reduction.load(ordering: .relaxed)) }
+}
+
+/// Loudness levelling and level metering inside AVPlayer's audio path, for
+/// downloaded and streamed songs alike.
+///
+/// Each song is played at the gain its analysis worked out. Where that gain
+/// would push a peak past the ceiling, a peak limiter (instant attack, slow
+/// release) brings just those moments down, so quiet songs with loud peaks
+/// can still reach the target without clipping.
+enum AudioTap {
+    /// The ceiling the limiter holds output under: -1 dBFS.
+    static let ceiling: Float = 0.891
+
+    /// Attaches a tap to `item`'s audio track. Needs the track loaded, so
+    /// it's async; returns false if the item has no audio track.
+    @discardableResult
+    static func attach(to item: AVPlayerItem, state: TapState) async -> Bool {
+        guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first else { return false }
+        var callbacks = MTAudioProcessingTapCallbacks(
+            version: kMTAudioProcessingTapCallbacksVersion_0,
+            clientInfo: UnsafeMutableRawPointer(Unmanaged.passRetained(state).toOpaque()),
+            init: tapInit,
+            finalize: tapFinalize,
+            prepare: tapPrepare,
+            unprepare: nil,
+            process: tapProcess
+        )
+        var tap: MTAudioProcessingTap?
+        let status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
+                                                kMTAudioProcessingTapCreationFlag_PostEffects, &tap)
+        guard status == noErr, let tap else {
+            Unmanaged<TapState>.fromOpaque(callbacks.clientInfo!).release()
+            return false
+        }
+        let params = AVMutableAudioMixInputParameters(track: track)
+        params.audioTapProcessor = tap
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = [params]
+        await MainActor.run { item.audioMix = mix }
+        return true
+    }
+}
+
+// MARK: - Callbacks (C function pointers: no captures)
+
+private let tapInit: MTAudioProcessingTapInitCallback = { _, clientInfo, storageOut in
+    storageOut.pointee = clientInfo
+}
+
+private let tapFinalize: MTAudioProcessingTapFinalizeCallback = { tap in
+    Unmanaged<TapState>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
+}
+
+private let tapPrepare: MTAudioProcessingTapPrepareCallback = { tap, _, format in
+    let state = Unmanaged<TapState>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+    let asbd = format.pointee
+    state.isFloat = asbd.mFormatID == kAudioFormatLinearPCM
+        && asbd.mFormatFlags & kAudioFormatFlagIsFloat != 0 && asbd.mBitsPerChannel == 32
+    // Release over about 300 ms at this rate.
+    let rate = Float(asbd.mSampleRate > 0 ? asbd.mSampleRate : 44_100)
+    state.releaseCoefficient = expf(-1 / (0.3 * rate))
+    state.envelope = 1
+}
+
+private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, bufferList, framesOut, flagsOut in
+    guard MTAudioProcessingTapGetSourceAudio(tap, frames, bufferList, flagsOut, nil, framesOut) == noErr else { return }
+    let state = Unmanaged<TapState>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+    state.buffers.add(1, ordering: .relaxed)
+    guard state.isFloat else { return }
+
+    let buffers = UnsafeMutableAudioBufferListPointer(bufferList)
+    let enabled = state.enabled.load(ordering: .relaxed) != 0
+    let gain: Float = enabled ? Float(bitPattern: state.gain.load(ordering: .relaxed)) : 1
+    let ceiling = AudioTap.ceiling
+    let release = state.releaseCoefficient
+    var envelope = state.envelope
+    var sumSquares: Float = 0
+    var peak: Float = 0
+    var minEnvelope: Float = 1
+    let count = Int(framesOut.pointee)
+
+    // Buffers are usually one per channel (non-interleaved); handle both.
+    // (No arrays here: nothing on this thread may allocate.)
+    var channels = 0
+    for buffer in buffers { channels += max(1, Int(buffer.mNumberChannels)) }
+    for frame in 0..<count {
+        // The loudest sample across channels at this instant, after gain.
+        var framePeak: Float = 0
+        for buffer in buffers {
+            guard let data = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            let stride = max(1, Int(buffer.mNumberChannels))
+            for c in 0..<stride {
+                framePeak = max(framePeak, abs(data[frame * stride + c] * gain))
+            }
+        }
+        // Instant attack, smooth release: never above the ceiling.
+        let needed: Float = framePeak > ceiling ? ceiling / framePeak : 1
+        envelope = needed < envelope ? needed : min(1, needed + (envelope - needed) * release)
+        if !enabled { envelope = 1 }
+        minEnvelope = min(minEnvelope, envelope)
+        let factor = gain * envelope
+        for buffer in buffers {
+            guard let data = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            let stride = max(1, Int(buffer.mNumberChannels))
+            for c in 0..<stride {
+                let v = data[frame * stride + c] * factor
+                data[frame * stride + c] = v
+                sumSquares += v * v
+                peak = max(peak, abs(v))
+            }
+        }
+    }
+    state.envelope = envelope
+    let samples = max(1, count * channels)
+    state.rms.store(sqrtf(sumSquares / Float(samples)).bitPattern, ordering: .relaxed)
+    state.peak.store(peak.bitPattern, ordering: .relaxed)
+    state.reduction.store(minEnvelope.bitPattern, ordering: .relaxed)
+}
