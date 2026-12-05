@@ -178,6 +178,7 @@ struct SyncToggle: View {
     var subtitle: String?
     var coverArt: String?
     @Binding var syncedId: Int?
+    @ObservedObject private var sync = SyncMonitor.shared
     @State private var busy = false
     @State private var error: String?
 
@@ -187,6 +188,15 @@ struct SyncToggle: View {
         } label: {
             if busy {
                 ProgressView()
+            } else if let id = syncedId, let progress = sync.progress(itemId: id) {
+                switch progress {
+                case .counting:
+                    ProgressView().accessibilityLabel("Syncing")
+                case .downloading(let fraction):
+                    ProgressRing(fraction: fraction)
+                        .accessibilityLabel("Syncing")
+                        .accessibilityValue("\(Int((fraction * 100).rounded())) percent")
+                }
             } else if syncedId != nil {
                 Label("Synced", systemImage: "arrow.down.circle.fill")
             } else {
@@ -194,7 +204,7 @@ struct SyncToggle: View {
             }
         }
         .disabled(busy)
-        .accessibilityHint(syncedId != nil ? "Removes the downloaded copy" : "Downloads it to this phone")
+        .accessibilityHint(syncedId != nil ? "Stops syncing it and removes the downloaded copy" : "Downloads it to this phone")
         .alert("Couldn't change sync", isPresented: .constant(error != nil)) {
             Button("OK") { error = nil }
         } message: {
@@ -216,6 +226,25 @@ struct SyncToggle: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+/// A ring that fills as a download progresses, the size of a toolbar icon.
+struct ProgressRing: View {
+    var fraction: Double
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.accentColor.opacity(0.25), lineWidth: 2.5)
+            Circle()
+                // A sliver even at 0%, so it reads as started.
+                .trim(from: 0, to: max(0.04, min(1, fraction)))
+                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: 20, height: 20)
+        .padding(2)
+        .animation(.easeOut(duration: 0.3), value: fraction)
     }
 }
 

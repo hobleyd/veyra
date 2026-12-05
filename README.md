@@ -131,9 +131,12 @@ The upload also needs an app record for `au.com.sharpblue.veyra` in App Store Co
 
 ## Known limits
 
-- **Syncing in the background.** Downloads run while Veyra is open, plus the few minutes iOS
-  allows after it's put away. If iOS stops it, the next sync carries on from the song it was on.
-  Nothing is lost, but a big first sync is quickest with the app open on Wi-Fi.
+- **Syncing in the background.** A sync you start (Sync Now, or a Sync button) keeps going when
+  you leave Veyra or lock the phone: iOS shows its progress in the Dynamic Island and on the Lock
+  Screen, where you can also stop it. iOS can still end it early (low battery, heavy load), and
+  may refuse to run it in the background at all when busy; then, like the sync Veyra starts by
+  itself when it opens, it gets only the few seconds iOS allows after the app is put away. If iOS
+  stops a sync, the next one carries on from the song it was on, so nothing is lost.
 - **Mobile data.** The sync Veyra runs by itself when it opens waits for Wi-Fi ("Only on Wi-Fi",
   on by default). Sync Now always syncs, whatever the connection.
 - **Levelling and streams.** Songs streamed without being synced haven't been measured, so they
