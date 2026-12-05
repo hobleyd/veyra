@@ -6,6 +6,9 @@ plays anywhere, including in the car through CarPlay.
 - **Sync what you choose.** Albums, artists, playlists and smart lists from the server, each with
   one Sync button. Veyra downloads them, keeps them up to date, and deletes songs once nothing you
   sync includes them.
+- **Syncs in the background.** The Sync button shows how far its item has got. A sync you start
+  keeps going when you leave Veyra or lock the phone, with its progress in the Dynamic Island and
+  on the Lock Screen.
 - **Smart lists.** The 60s through the 2010s, Recently added, Most played and Starred are there
   from the start. You can make your own from genres (several at once, since tags vary),
   a range of years, and a size limit. Each one is looked up on the server again at every sync, so
