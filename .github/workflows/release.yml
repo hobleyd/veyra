@@ -24,8 +24,10 @@ jobs:
   # Compiles the app for a device without signing, so a pull request shows
   # whether it still builds on a clean machine.
   build:
-    runs-on: macos-26
+    runs-on: xcode-27
     steps:
+      - name: Select Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version
       - uses: actions/checkout@v4
       - name: Install build tools
         run: |
@@ -49,8 +51,14 @@ jobs:
   testflight:
     needs: [test, build]
     if: github.event_name != 'pull_request'
-    runs-on: macos-26
+    # App Store Connect rejects uploads not built with the iOS 27 SDK from
+    # April 2027 (ITMS-90725). macos-26 tops out at Xcode 26.x, so this runs
+    # on the separate xcode-27 image, pinned to the Xcode local builds use
+    # rather than the image default. Same as nightmail's build-ios.
+    runs-on: xcode-27
     steps:
+      - name: Select Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version
       - uses: actions/checkout@v4
 
       # Fail here, by name, rather than deep inside codesign or altool.
