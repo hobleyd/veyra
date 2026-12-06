@@ -11,8 +11,8 @@
 # app's data (the synced music, the database, the queue). Never uninstall
 # first: that deletes every downloaded song.
 #
-# Signs with automatic development signing. CarPlay stays off until Apple has
-# granted the CarPlay audio entitlement; then run with VEYRA_ENTITLEMENTS=VeyraCarPlay.
+# Signs with automatic development signing, with the CarPlay audio
+# entitlement. VEYRA_ENTITLEMENTS=Veyra builds without CarPlay.
 set -e
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -48,7 +48,7 @@ xcodebuild build \
   -derivedDataPath build/device \
   -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
   CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" PROVISIONING_PROFILE_SPECIFIER= \
-  VEYRA_ENTITLEMENTS="${VEYRA_ENTITLEMENTS:-Veyra}" \
+  VEYRA_ENTITLEMENTS="${VEYRA_ENTITLEMENTS:-VeyraCarPlay}" \
   -quiet
 
 xcrun devicectl device install app --device "$udid" build/device/Build/Products/Release-iphoneos/Veyra.app

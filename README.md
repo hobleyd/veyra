@@ -99,20 +99,18 @@ data. Never uninstall Veyra to reinstall it: that deletes every synced song.
 
 ## CarPlay
 
-The CarPlay screens are built in, but iOS shows an app in CarPlay only if it's signed with the
-`com.apple.developer.carplay-audio` entitlement, and Apple grants that entitlement per team on
-request:
+iOS shows an app in CarPlay only if it's signed with the `com.apple.developer.carplay-audio`
+entitlement. Apple has granted it to the team as an **Audio** app, it's turned on for the App ID
+`au.com.sharpblue.veyra`, and the **Veyra App Store** profile carries it.
 
-1. Ask for it at <https://developer.apple.com/contact/carplay/> as an **Audio** app.
-2. Once it's granted, turn on CarPlay for the App ID `au.com.sharpblue.veyra` in the developer
-   portal, and reissue the **Veyra App Store** profile (and your development profile).
-3. **CI** works it out by itself: when the profile carries the entitlement, the build is signed
-   with `App/VeyraCarPlay.entitlements`, and when it doesn't, with `App/Veyra.entitlements` plus a
-   warning. **Locally**, run `VEYRA_ENTITLEMENTS=VeyraCarPlay tools/ios-device.sh`, or change
-   `VEYRA_ENTITLEMENTS` in `project.yml`.
-
-Until then everything else works, and the app can be tried in Xcode's CarPlay Simulator (I/O →
-External Displays → CarPlay) with a development build signed with the entitlement.
+- **Locally**, builds are signed with `App/VeyraCarPlay.entitlements` (`VEYRA_ENTITLEMENTS` in
+  `project.yml`). `VEYRA_ENTITLEMENTS=Veyra tools/ios-device.sh` builds without CarPlay.
+- **CI** checks the profile: when it carries the entitlement, the build is signed with
+  `App/VeyraCarPlay.entitlements`, and when it doesn't (say a reissued profile lost it), with
+  `App/Veyra.entitlements` plus a warning, so the build still goes through.
+- **Renewing the profile** must keep CarPlay on the App ID, or TestFlight builds drop out of
+  CarPlay. The CarPlay screens can also be tried in Xcode's CarPlay Simulator (I/O → External
+  Displays → CarPlay).
 
 ## Releases
 

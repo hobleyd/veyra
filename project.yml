@@ -20,11 +20,11 @@ settings:
     "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(PROJECT_DIR)/core/target/aarch64-apple-ios-sim/release
     "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
     # CarPlay needs the com.apple.developer.carplay-audio entitlement, which
-    # Apple has to grant to the team first; a profile without it fails to
-    # sign an app that asks for it. Until it's granted the app is signed with
-    # Veyra.entitlements (no CarPlay); once it is, set this to VeyraCarPlay
-    # (and regenerate the provisioning profiles). See README "CarPlay".
-    VEYRA_ENTITLEMENTS: Veyra
+    # Apple has granted to the team; a profile without it fails to sign an app
+    # that asks for it. Veyra.entitlements (no CarPlay) is kept for a build
+    # signed with such a profile. The release workflow picks one from the
+    # profile it's given. See README "CarPlay".
+    VEYRA_ENTITLEMENTS: VeyraCarPlay
 targets:
   Veyra:
     type: application
