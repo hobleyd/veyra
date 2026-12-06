@@ -16,7 +16,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Test the Rust engine
         working-directory: core
         run: cargo test
@@ -28,7 +28,7 @@ jobs:
     steps:
       - name: Select Xcode 27.2
         run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install build tools
         run: |
           brew install xcodegen
@@ -59,7 +59,7 @@ jobs:
     steps:
       - name: Select Xcode 27.2
         run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Fail here, by name, rather than deep inside codesign or altool.
       - name: Check signing secrets
