@@ -11,8 +11,9 @@ extension Player {
         try? session.setCategory(.playback, mode: .default, policy: .longFormAudio)
     }
 
-    func activateSession() {
-        try? AVAudioSession.sharedInstance().setActive(true)
+    @discardableResult
+    func activateSession() -> Bool {
+        (try? AVAudioSession.sharedInstance().setActive(true)) != nil
     }
 
     func observePlayback() {
@@ -47,21 +48,62 @@ extension Player {
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         switch type {
         case .began:
-            if isPlaying { pause() }
+            let wasPlaying = isPlaying
+            interruptionToken += 1
+            inInterruption = true
+            interruptedOnExternalRoute = Self.routeIsExternal(AVAudioSession.sharedInstance().currentRoute)
+            if wasPlaying { pause() }
+            resumeAfterInterruption = wasPlaying
         case .ended:
             let opts = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt).map(AVAudioSession.InterruptionOptions.init)
-            if opts?.contains(.shouldResume) == true { resume() }
+            let shouldResume = opts?.contains(.shouldResume) == true && resumeAfterInterruption
+            inInterruption = false
+            resumeAfterInterruption = false
+            if shouldResume { resumeWhenSessionFrees(token: interruptionToken) }
         @unknown default:
             break
         }
     }
 
+    /// Right after a call the phone's audio session can still be letting go,
+    /// and activating ours fails ("busy"); playing then makes no sound. So
+    /// keep trying for a few seconds before giving up.
+    private func resumeWhenSessionFrees(token: Int, attempt: Int = 0) {
+        guard token == interruptionToken, !inInterruption, !isPlaying else { return }
+        if activateSession() {
+            // Headphones or the car went away during the call: don't start
+            // playing out of the phone's speaker. Checked only now, once the
+            // route has settled after the call.
+            if interruptedOnExternalRoute, !Self.routeIsExternal(AVAudioSession.sharedInstance().currentRoute) { return }
+            resume()
+            return
+        }
+        guard attempt < 6 else { return }
+        let delay = 0.25 * pow(2, Double(attempt)) // 0.25 s … 8 s
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            MainActor.assumeIsolated { self?.resumeWhenSessionFrees(token: token, attempt: attempt + 1) }
+        }
+    }
+
     /// Headphones unplugged or Bluetooth gone: pause rather than play out of
-    /// the phone's speaker.
+    /// the phone's speaker. Only when the sound would really end up on the
+    /// speaker: calls shuffle Bluetooth between its music and call profiles,
+    /// which iOS can also report as the old device going away.
     private func routeChanged(_ note: Notification) {
         guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
               AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
+        // A call has the audio; the end of the interruption checks the route.
+        if inInterruption { return }
+        if let previous = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription,
+           !Self.routeIsExternal(previous) { return }
+        if Self.routeIsExternal(AVAudioSession.sharedInstance().currentRoute) { return }
         pause()
+    }
+
+    /// Whether sound goes anywhere other than the phone's own speaker or
+    /// earpiece (headphones, Bluetooth, the car, AirPlay…).
+    static func routeIsExternal(_ route: AVAudioSessionRouteDescription) -> Bool {
+        route.outputs.contains { $0.portType != .builtInSpeaker && $0.portType != .builtInReceiver }
     }
 
     func setUpRemoteCommands() {

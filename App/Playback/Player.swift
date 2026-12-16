@@ -68,6 +68,14 @@ final class Player: ObservableObject {
     /// The latest "played" mark sent for a cycle, so the next cycle order
     /// is only asked for once it has landed.
     private var pendingMark: Task<Void, Never>?
+    /// Set while a call (or Siri, an alarm…) has the audio: whether to play
+    /// again when it's over, and whether we were on headphones or the car
+    /// when it began. Any pause clears `resumeAfterInterruption`.
+    var inInterruption = false
+    var resumeAfterInterruption = false
+    var interruptedOnExternalRoute = false
+    /// Bumped by each interruption, so a retry from an older one stops.
+    var interruptionToken = 0
 
     /// `system: false` (tests) leaves out the lock screen, remote commands
     /// and the saved queue, which belong to the one real player.
@@ -188,6 +196,7 @@ final class Player: ObservableObject {
     }
 
     func pause() {
+        resumeAfterInterruption = false
         player.pause()
         isPlaying = false
         updateNowPlaying()

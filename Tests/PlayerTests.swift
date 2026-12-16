@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import Veyra
 
@@ -114,6 +115,49 @@ final class PlayerTests: XCTestCase {
         await loaded(player)
         XCTAssertTrue(player.isPlaying)
         XCTAssertEqual(player.player.rate, 1)
+    }
+
+    private func interruption(_ type: AVAudioSession.InterruptionType, resume: Bool = false) {
+        var info: [AnyHashable: Any] = [AVAudioSessionInterruptionTypeKey: type.rawValue]
+        if type == .ended {
+            info[AVAudioSessionInterruptionOptionKey] = resume ? AVAudioSession.InterruptionOptions.shouldResume.rawValue : 0
+        }
+        NotificationCenter.default.post(name: AVAudioSession.interruptionNotification,
+                                        object: AVAudioSession.sharedInstance(), userInfo: info)
+    }
+
+    func testPlayingCarriesOnAfterACall() async {
+        let player = Player(service: FakeMusicService(), system: false)
+        player.play(songs("a"), from: .album)
+        await loaded(player)
+        interruption(.began)
+        XCTAssertFalse(player.isPlaying)
+        interruption(.ended, resume: true)
+        await settle()
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.player.rate, 1)
+    }
+
+    func testPausedBeforeACallStaysPausedAfterIt() async {
+        let player = Player(service: FakeMusicService(), system: false)
+        player.play(songs("a"), from: .album)
+        await loaded(player)
+        player.pause()
+        interruption(.began)
+        interruption(.ended, resume: true)
+        await settle()
+        XCTAssertFalse(player.isPlaying)
+    }
+
+    func testPausingDuringACallStaysPausedAfterIt() async {
+        let player = Player(service: FakeMusicService(), system: false)
+        player.play(songs("a"), from: .album)
+        await loaded(player)
+        interruption(.began)
+        player.pause()
+        interruption(.ended, resume: true)
+        await settle()
+        XCTAssertFalse(player.isPlaying)
     }
 
     func testTurningShuffleOnMarksTheSongPlayingAsPlayed() async {
