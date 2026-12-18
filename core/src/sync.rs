@@ -8,7 +8,7 @@
 //! from there.
 
 use crate::analysis;
-use crate::db::{now, Db};
+use crate::db::{now, Db, LocalSong};
 use crate::error::{Error, Result};
 use crate::model::Song;
 use crate::smart;
@@ -20,6 +20,22 @@ use std::sync::{Arc, Mutex};
 
 /// Formats AVPlayer plays as they are. Anything else (ogg, opus, wma, ape…)
 /// is asked for as mp3 so the phone can play it.
+/// How long a damaged song waits before it's downloaded again to see
+/// whether the server's copy has been fixed.
+const RECHECK_EVERY: i64 = 24 * 60 * 60;
+
+/// How much more of a new copy has to play to replace a damaged one, so a
+/// copy that's the same but measures a hair differently isn't swapped in.
+const IMPROVEMENT: f64 = 0.005;
+
+/// A song downloaded to a temporary file.
+struct Fetched {
+    /// Where it belongs, relative to the data directory.
+    rel: String,
+    bytes: i64,
+    content_type: Option<String>,
+}
+
 const PLAYABLE: &[&str] = &["mp3", "m4a", "m4b", "mp4", "aac", "alac", "flac", "wav", "aif", "aiff", "caf"];
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -125,15 +141,12 @@ impl Syncer {
         // they're levelled even if this one stops too.
         self.analyze_songs()?;
         let (fetched, failed) = self.download_songs()?;
+        let repaired = self.recheck_damaged()?;
         self.download_covers()?;
         self.analyze_songs()?;
         self.clean()?;
 
-        Ok(match (fetched, failed) {
-            (0, 0) => "Everything is up to date".to_string(),
-            (n, 0) => format!("Downloaded {n} song{}", if n == 1 { "" } else { "s" }),
-            (n, f) => format!("Downloaded {n}, {f} couldn't be fetched"),
-        })
+        Ok(outcome(fetched, failed, repaired))
     }
 
     fn flush_scrobbles(&self) {
@@ -238,34 +251,116 @@ impl Syncer {
     }
 
     fn download_song(&self, song: &Song, finished_bytes: i64) -> Result<i64> {
+        let part = self.data_dir.join("music").join(format!("{}.part", file_stem(&song.id)));
+        let fetched = self.fetch(song, &part, finished_bytes)?;
+        std::fs::rename(&part, self.data_dir.join(&fetched.rel))?;
+        self.db.lock().unwrap().mark_downloaded(&song.id, &fetched.rel, fetched.bytes, fetched.content_type.as_deref())?;
+        // Measured straight away (a fraction of a second), so it's levelled
+        // even if the sync stops before the end.
+        self.analyze_song(&song.id, &fetched.rel)?;
+        Ok(fetched.bytes)
+    }
+
+    /// Downloads a song to `dest`, adding its bytes to the progress after
+    /// `finished_bytes`. Leaves nothing behind if it fails.
+    fn fetch(&self, song: &Song, dest: &Path, finished_bytes: i64) -> Result<Fetched> {
         let (format, bitrate) = stream_request(song, self.max_bitrate);
         let url = self.client.stream_url(&song.id, format, bitrate);
-        let stem = file_stem(&song.id);
-        let part = self.data_dir.join("music").join(format!("{stem}.part"));
         let status = self.status.clone();
-        let result = self.client.transport().download(&url, &part, &self.cancel, &mut |n| {
+        let result = self.client.transport().download(&url, dest, &self.cancel, &mut |n| {
             status.lock().unwrap().bytes_done = finished_bytes + n as i64;
         });
         let content_type = match result {
             Ok(ct) => ct,
             Err(e) => {
-                let _ = std::fs::remove_file(&part);
+                let _ = std::fs::remove_file(dest);
                 return Err(e);
             }
         };
-        let bytes = std::fs::metadata(&part)?.len() as i64;
+        let bytes = std::fs::metadata(dest)?.len() as i64;
         if bytes == 0 {
-            let _ = std::fs::remove_file(&part);
+            let _ = std::fs::remove_file(dest);
             return Err(Error::new("the server sent an empty file"));
         }
         let ext = extension(content_type.as_deref(), format, song.suffix.as_deref());
-        let rel = format!("music/{stem}.{ext}");
-        std::fs::rename(&part, self.data_dir.join(&rel))?;
-        self.db.lock().unwrap().mark_downloaded(&song.id, &rel, bytes, content_type.as_deref())?;
-        // Measured straight away (a fraction of a second), so it's levelled
-        // even if the sync stops before the end.
-        self.analyze_song(&song.id, &rel)?;
-        Ok(bytes)
+        Ok(Fetched { rel: format!("music/{}.{ext}", file_stem(&song.id)), bytes, content_type })
+    }
+
+    /// Downloads damaged songs again, in case they've been replaced on the
+    /// server, and keeps a new copy only if more of it plays. Returns how
+    /// many were replaced. A song that can't be fetched now is tried at the
+    /// next sync; one that's still damaged waits [`RECHECK_EVERY`].
+    fn recheck_damaged(&self) -> Result<u32> {
+        let todo = self.db.lock().unwrap().damaged_to_recheck(RECHECK_EVERY)?;
+        if todo.is_empty() {
+            return Ok(0);
+        }
+        let bytes_total: i64 = todo.iter().map(|(s, _)| s.song.estimated_bytes(self.max_bitrate)).sum();
+        self.set(|s| {
+            s.phase = "rechecking".into();
+            s.done = 0;
+            s.total = todo.len() as u32;
+            s.bytes_done = 0;
+            s.bytes_total = bytes_total;
+        });
+        let mut replaced = 0;
+        let mut finished_bytes = 0i64;
+        for (local, decoded) in &todo {
+            self.check_cancel()?;
+            let song = &local.song;
+            self.set(|s| s.current = Some(song.title.clone()));
+            match self.recheck_song(local, *decoded, finished_bytes) {
+                Ok(true) => replaced += 1,
+                Ok(false) => {}
+                Err(e) if e.is_cancelled() => return Err(e),
+                // Offline or the server refused: try again next sync.
+                Err(_) => {}
+            }
+            finished_bytes += song.estimated_bytes(self.max_bitrate);
+            self.set(|s| {
+                s.done += 1;
+                s.bytes_done = finished_bytes;
+            });
+        }
+        Ok(replaced)
+    }
+
+    /// Fetches one damaged song again and measures the new copy. Replaces
+    /// the old file (and its measurements) only if more of the new one
+    /// decodes; either way the song isn't checked again for a while.
+    fn recheck_song(&self, local: &LocalSong, decoded: f64, finished_bytes: i64) -> Result<bool> {
+        let song = &local.song;
+        let part = self.data_dir.join("music").join(format!("{}.part", file_stem(&song.id)));
+        let fetched = self.fetch(song, &part, finished_bytes)?;
+        // Measured under its real extension, which the decoders go by; any
+        // copy left by a sync that stopped here is cleaned up as a stray.
+        let ext = fetched.rel.rsplit('.').next().unwrap_or("bin");
+        let fresh = self.data_dir.join("music").join(format!("{}.recheck.{ext}", file_stem(&song.id)));
+        std::fs::rename(&part, &fresh)?;
+        let better = match analysis::analyze(&fresh, &self.cancel) {
+            Ok(a) if a.decoded > decoded + IMPROVEMENT => Some(a),
+            Ok(_) => None,
+            Err(e) if e.is_cancelled() => {
+                let _ = std::fs::remove_file(&fresh);
+                return Err(e);
+            }
+            // Decodes even less than the old one (which at least got this far).
+            Err(_) => None,
+        };
+        let Some(a) = better else {
+            let _ = std::fs::remove_file(&fresh);
+            self.db.lock().unwrap().set_rechecked(&song.id)?;
+            return Ok(false);
+        };
+        std::fs::rename(&fresh, self.data_dir.join(&fetched.rel))?;
+        if let Some(old) = local.local_file.as_deref().filter(|old| *old != fetched.rel) {
+            let _ = std::fs::remove_file(self.data_dir.join(old));
+        }
+        let db = self.db.lock().unwrap();
+        db.mark_downloaded(&song.id, &fetched.rel, fetched.bytes, fetched.content_type.as_deref())?;
+        db.set_analysis(&song.id, &a)?;
+        db.set_rechecked(&song.id)?;
+        Ok(true)
     }
 
     /// Measures loudness and the waveform of every downloaded song not yet
@@ -392,6 +487,27 @@ pub fn clean(db: &Mutex<Db>, data_dir: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The one-line result of a sync, e.g. "Downloaded 3 songs, replaced 1
+/// song that the server has fixed".
+fn outcome(fetched: u32, failed: u32, repaired: u32) -> String {
+    let songs = |n: u32| format!("{n} song{}", if n == 1 { "" } else { "s" });
+    let mut parts = Vec::new();
+    match (fetched, failed) {
+        (0, 0) => {}
+        // "Downloaded 2, 1 couldn't be fetched"
+        (n, f) if f > 0 => parts.push(format!("downloaded {n}, {f} couldn't be fetched")),
+        (n, _) => parts.push(format!("downloaded {}", songs(n))),
+    }
+    if repaired > 0 {
+        parts.push(format!("replaced {} that the server has fixed", songs(repaired)));
+    }
+    if parts.is_empty() {
+        return "Everything is up to date".to_string();
+    }
+    let line = parts.join(", ");
+    line[..1].to_uppercase() + &line[1..]
 }
 
 pub fn finish(status: &Mutex<SyncStatus>, outcome: Result<String>) {
@@ -566,6 +682,110 @@ mod tests {
         std::fs::remove_file(dir.0.join("music/s1.mp3")).unwrap();
         syncer.run().unwrap();
         assert!(dir.0.join("music/s1.mp3").exists());
+    }
+
+    /// A two-second tone as WAV bytes, cut to `keep` of its audio (the
+    /// header still claims all of it), like a damaged file on the server.
+    fn tone_wav(dir: &TempDir, keep: f64) -> Vec<u8> {
+        let p = dir.0.join(format!("tone-{keep}.wav"));
+        crate::analysis::tests::write_sine_wav(&p, 1000.0, -12.0, 2.0);
+        let mut bytes = std::fs::read(&p).unwrap();
+        bytes.truncate(44 + ((bytes.len() - 44) as f64 * keep) as usize / 4 * 4);
+        bytes
+    }
+
+    fn one_wav_album(s: &FakeServer, syncer: &Syncer) {
+        s.reply("getAlbum", &ok(r#""album":{"id":"al1","song":[{"id":"w1","title":"One","suffix":"wav"}]}"#));
+        syncer.db.lock().unwrap().add_item("album", "al1", "Tones", None, None).unwrap();
+    }
+
+    fn damaged(syncer: &Syncer) -> Vec<(String, f64)> {
+        let db = syncer.db.lock().unwrap();
+        db.damaged_songs().unwrap().into_iter().map(|(s, d)| (s.song.id, d)).collect()
+    }
+
+    #[test]
+    fn damaged_song_is_replaced_once_the_server_has_fixed_it() {
+        let (s, syncer, dir) = setup();
+        one_wav_album(&s, &syncer);
+        s.file("stream", &["id=w1"], &tone_wav(&dir, 0.7), "audio/wav");
+        syncer.run().unwrap();
+        assert_eq!(damaged(&syncer).len(), 1, "the 70% file is listed as damaged");
+
+        // Fixed on the server. A sync within a day of the download doesn't
+        // fetch it again.
+        let good = tone_wav(&dir, 1.0);
+        s.file("stream", &["id=w1"], &good, "audio/wav");
+        assert_eq!(syncer.run().unwrap(), "Everything is up to date");
+        assert_eq!(s.count("stream"), 1);
+
+        // A day later it does, and keeps the good copy.
+        syncer.db.lock().unwrap().age_song("w1", RECHECK_EVERY + 1).unwrap();
+        assert_eq!(syncer.run().unwrap(), "Replaced 1 song that the server has fixed");
+        assert_eq!(s.count("stream"), 2);
+        assert!(damaged(&syncer).is_empty());
+        let song = syncer.db.lock().unwrap().song("w1").unwrap().unwrap();
+        assert_eq!(std::fs::read(dir.0.join(song.local_file.unwrap())).unwrap(), good);
+        assert_eq!(song.local_bytes, Some(good.len() as i64));
+        assert!(syncer.db.lock().unwrap().analysis("w1").unwrap().is_some(), "measured again");
+        let names: Vec<_> = std::fs::read_dir(dir.0.join("music")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("w1.wav")], "no temporary copies left");
+
+        // No longer damaged, so never fetched again.
+        syncer.db.lock().unwrap().age_song("w1", RECHECK_EVERY + 1).unwrap();
+        syncer.run().unwrap();
+        assert_eq!(s.count("stream"), 2);
+    }
+
+    #[test]
+    fn still_damaged_copy_is_kept_and_checked_again_a_day_later() {
+        let (s, syncer, dir) = setup();
+        one_wav_album(&s, &syncer);
+        let damaged_copy = tone_wav(&dir, 0.7);
+        s.file("stream", &["id=w1"], &damaged_copy, "audio/wav");
+        syncer.run().unwrap();
+        syncer.db.lock().unwrap().age_song("w1", RECHECK_EVERY + 1).unwrap();
+        // The server now has a copy that's worse: keep the one we have.
+        s.file("stream", &["id=w1"], &tone_wav(&dir, 0.6), "audio/wav");
+        assert_eq!(syncer.run().unwrap(), "Everything is up to date");
+        assert_eq!(s.count("stream"), 2);
+        let song = syncer.db.lock().unwrap().song("w1").unwrap().unwrap();
+        assert_eq!(std::fs::read(dir.0.join(song.local_file.unwrap())).unwrap(), damaged_copy);
+        let (_, decoded) = damaged(&syncer)[0];
+        assert!((decoded - 0.7).abs() < 0.02, "still the 70% copy's figure, {decoded}");
+        let names: Vec<_> = std::fs::read_dir(dir.0.join("music")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(names.len(), 1, "the worse copy is thrown away: {names:?}");
+
+        // Checked, so it waits another day...
+        syncer.run().unwrap();
+        assert_eq!(s.count("stream"), 2);
+        // ...and then is fetched again.
+        syncer.db.lock().unwrap().age_song("w1", RECHECK_EVERY + 1).unwrap();
+        syncer.run().unwrap();
+        assert_eq!(s.count("stream"), 3);
+    }
+
+    #[test]
+    fn recheck_that_cannot_be_fetched_is_tried_at_the_next_sync() {
+        let (s, syncer, dir) = setup();
+        one_wav_album(&s, &syncer);
+        s.file("stream", &["id=w1"], &tone_wav(&dir, 0.7), "audio/wav");
+        syncer.run().unwrap();
+        syncer.db.lock().unwrap().age_song("w1", RECHECK_EVERY + 1).unwrap();
+        s.reply_when("stream", &["id=w1"], ""); // an empty reply: the fetch fails
+        syncer.run().unwrap();
+        s.file("stream", &["id=w1"], &tone_wav(&dir, 1.0), "audio/wav");
+        assert_eq!(syncer.run().unwrap(), "Replaced 1 song that the server has fixed");
+        assert!(damaged(&syncer).is_empty());
+    }
+
+    #[test]
+    fn outcome_wording() {
+        assert_eq!(outcome(0, 0, 0), "Everything is up to date");
+        assert_eq!(outcome(1, 0, 0), "Downloaded 1 song");
+        assert_eq!(outcome(2, 1, 0), "Downloaded 2, 1 couldn't be fetched");
+        assert_eq!(outcome(0, 0, 2), "Replaced 2 songs that the server has fixed");
+        assert_eq!(outcome(3, 0, 1), "Downloaded 3 songs, replaced 1 song that the server has fixed");
     }
 
     #[test]

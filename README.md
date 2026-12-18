@@ -28,7 +28,9 @@ plays anywhere, including in the car through CarPlay.
   one starts, and never with the song that just played. The engine remembers each cycle, so
   quitting the app or rebooting the phone doesn't reset it. Albums play in order.
 - **Damaged files.** If a file on the server is corrupt, the Sync screen lists it and says how
-  much of it plays.
+  much of it plays. Once a day, sync downloads each damaged song again and keeps the new copy if
+  more of it plays, so replacing a file on the server fixes it on the phone too. (The server
+  can't say a file changed: a replacement keeps its id, and often its size and length.)
 - **CarPlay.** Playlists, Smart lists, Albums and Artists tabs, covering everything on the phone.
   It works without signal, starts with nothing on the phone's screen, and has shuffle and repeat
   on Now Playing.

@@ -99,6 +99,11 @@ update songs set analyzed = null where analyzed = 0;
     r#"
 update songs set analyzed = null, waveform = null where analyzed is not null;
 "#,
+    // 5: when a damaged song was last downloaded again to see whether the
+    // server's copy has been replaced.
+    r#"
+alter table songs add column rechecked_at integer;
+"#,
 ];
 
 /// Smart lists every new library starts with. Genre ones depend on how the

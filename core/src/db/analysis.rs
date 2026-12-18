@@ -57,6 +57,40 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Damaged songs some item still wants, worst first, with how much of
+    /// each decodes: the ones to download again in case the file has been
+    /// replaced on the server. The server can't say a file changed (a
+    /// replacement keeps its id, and often its size and length), so each is
+    /// fetched again at most once every `every` seconds, counted from its
+    /// last check or, failing that, its download.
+    pub fn damaged_to_recheck(&self, every: i64) -> Result<Vec<(crate::db::LocalSong, f64)>> {
+        let mut st = self.conn.prepare(&format!(
+            "select {}, s.decoded from songs s
+             where s.local_file is not null and s.decoded is not null
+               and s.id in (select song_id from item_songs)
+               and coalesce(s.rechecked_at, s.downloaded_at, 0) <= ?
+             order by s.decoded, s.id",
+            super::SONG_COLS
+        ))?;
+        let rows = st.query_map([super::now() - every], |r| Ok((super::song_row(r)?, r.get::<_, f64>(18)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_rechecked(&self, id: &str) -> Result<()> {
+        self.conn.execute("update songs set rechecked_at = ? where id = ?", params![super::now(), id])?;
+        Ok(())
+    }
+
+    /// Moves a song's download and last check `seconds` into the past.
+    #[cfg(test)]
+    pub fn age_song(&self, id: &str, seconds: i64) -> Result<()> {
+        self.conn.execute(
+            "update songs set downloaded_at = downloaded_at - ?1, rechecked_at = rechecked_at - ?1 where id = ?2",
+            params![seconds, id],
+        )?;
+        Ok(())
+    }
+
     pub fn analysis(&self, id: &str) -> Result<Option<SongAnalysis>> {
         Ok(self
             .conn

@@ -76,7 +76,7 @@ struct SyncView: View {
                 } header: {
                     Text("Damaged files")
                 } footer: {
-                    Text("These files are damaged on your server (Veyra downloads them exactly as they are), so they stop or skip part way through. Replacing them on the server fixes them here at the next sync.")
+                    Text("These files are damaged on your server (Veyra downloads them exactly as they are), so they stop or skip part way through. Once a day, sync downloads each of them again and keeps the new copy if it plays further, so replacing a file on the server fixes it here.")
                 }
             }
 
@@ -111,7 +111,7 @@ struct SyncView: View {
                 Text(s.phaseTitle).font(.headline)
                 if let current = s.current { Text(current).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 ProgressView(value: s.fraction)
-                if s.phase == "downloading", s.bytesTotal > 0 {
+                if s.phase == "downloading" || s.phase == "rechecking", s.bytesTotal > 0 {
                     Text("\(Format.bytes(s.bytesDone)) of about \(Format.bytes(s.bytesTotal))")
                         .font(.caption2).foregroundStyle(.secondary)
                 }

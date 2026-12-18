@@ -173,6 +173,7 @@ struct SyncStatus: Codable, Equatable {
         switch phase {
         case "checking": "Checking the server"
         case "downloading": "Downloading \(min(done + 1, total)) of \(total)"
+        case "rechecking": "Checking damaged songs \(min(done + 1, total)) of \(total)"
         case "covers": "Fetching cover art"
         case "analyzing": "Measuring loudness \(min(done + 1, total)) of \(total)"
         case "cleaning": "Tidying up"

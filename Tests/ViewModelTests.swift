@@ -219,3 +219,16 @@ final class WaveformScalingTests: XCTestCase {
         XCTAssertTrue(WaveformScrubber.heights([]).isEmpty)
     }
 }
+
+final class SyncStatusTests: XCTestCase {
+    func testPhaseTitles() {
+        var s = SyncStatus()
+        s.phase = "rechecking"
+        s.done = 0
+        s.total = 3
+        XCTAssertEqual(s.phaseTitle, "Checking damaged songs 1 of 3")
+        s.phase = "downloading"
+        s.done = 3
+        XCTAssertEqual(s.phaseTitle, "Downloading 3 of 3")
+    }
+}
