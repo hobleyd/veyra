@@ -79,6 +79,10 @@ final class SyncMonitor: ObservableObject {
         set { UserDefaults.standard.set(newValue, forKey: "sync.wifiOnly"); objectWillChange.send() }
     }
 
+    /// Whether the network is mobile data (or a hotspot, or in Low Data
+    /// Mode), or not known yet.
+    var onMobileData: Bool { path.map { $0.isExpensive || $0.isConstrained } ?? true }
+
     /// The sync Veyra does by itself when it opens, if the settings allow.
     func autoStart() {
         guard autoSync, ServerSettings.load().isComplete else { return }

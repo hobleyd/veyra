@@ -35,6 +35,8 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Veyra connects to your AirSonic server on your local network.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Veyra shows your photos as a slideshow that moves with the music. They never leave your iPhone.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

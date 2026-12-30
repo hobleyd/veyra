@@ -1,0 +1,185 @@
+#include <metal_stdlib>
+using namespace metal;
+
+// The slideshow's effects. Each photo is drawn through one effect; while two
+// photos crossfade, both are drawn. The result goes to an offscreen texture
+// that the next frame can read back (`last`), which is what Echoes smears.
+
+/// Must match VisualizerUniforms in VisualizerRenderer.swift: 14 floats.
+struct Uniforms {
+    float phase;        // time that runs with the music
+    float viewAspect;   // width / height
+    float fade;         // 0 = photo A, 1 = photo B
+    float aspectA;
+    float aspectB;
+    float effectA;      // VisualizerEffect.shaderIndex
+    float effectB;
+    float ageA;         // seconds since the photo appeared
+    float ageB;
+    float bass;         // the music, each 0...1
+    float mid;
+    float treble;
+    float beat;
+    float intensity;    // the listener's setting, 0...1
+};
+
+struct VertexOut {
+    float4 position [[position]];
+    float2 uv;
+};
+
+/// One triangle that covers the screen. uv (0,0) is the top left.
+vertex VertexOut visualizerVertex(uint id [[vertex_id]]) {
+    float2 uv = float2(float((id << 1) & 2), float(id & 2));
+    VertexOut out;
+    out.position = float4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.0f, 1.0f);
+    out.uv = uv;
+    return out;
+}
+
+constexpr sampler photoSampler(address::mirrored_repeat, filter::linear);
+constexpr sampler screenSampler(address::clamp_to_edge, filter::linear);
+
+static float luma(float3 c) {
+    return dot(c, float3(0.299f, 0.587f, 0.114f));
+}
+
+/// Turns the colours round the colour wheel, keeping their brightness.
+static float3 hueShift(float3 c, float angle) {
+    float3 axis = float3(0.57735f, 0.57735f, 0.57735f);
+    float s = sin(angle);
+    float k = cos(angle);
+    return clamp(c * k + cross(axis, c) * s + axis * dot(axis, c) * (1.0f - k), 0.0f, 1.0f);
+}
+
+static float2 rotate(float2 p, float angle) {
+    float s = sin(angle);
+    float c = cos(angle);
+    return float2(p.x * c - p.y * s, p.x * s + p.y * c);
+}
+
+/// `p` is centred on the screen, with y from -0.5 to 0.5 and x the same
+/// scale. The photo fills the screen, cropped, and mirrors past its edges.
+static float3 samplePhoto(texture2d<float> photo, float2 p, float photoAspect, float viewAspect) {
+    float scale = max(1.0f, viewAspect / photoAspect);
+    float2 uv = float2(p.x / (scale * photoAspect), p.y / scale) + float2(0.5f, 0.5f);
+    return photo.sample(photoSampler, uv, level(0.0f)).rgb;
+}
+
+/// Colours deepen with the music. Brightness barely moves with the beat, on
+/// purpose: no flashing.
+static float3 grade(float3 color, constant Uniforms &u) {
+    float l = luma(color);
+    float3 deeper = mix(float3(l, l, l), color, 1.0f + u.intensity * (0.25f + 0.45f * u.mid));
+    return clamp(deeper * (1.0f + 0.06f * u.intensity * u.beat), 0.0f, 1.0f);
+}
+
+static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv,
+                        float aspect, float effect, float age, constant Uniforms &u) {
+    float2 screen = float2((uv.x - 0.5f) * u.viewAspect, uv.y - 0.5f);
+    float r = length(screen);
+    float amount = u.intensity;
+
+    // Every look breathes: a slow push in, plus a kick from the bass.
+    float zoom = 1.04f + 0.10f * (1.0f - exp(-age * 0.06f)) + amount * (0.05f * u.bass + 0.06f * u.beat);
+    float2 p = screen / zoom;
+    int look = int(effect + 0.5f);
+    float3 color;
+
+    if (look == 1) {
+        // Kaleidoscope: fold the angle into mirrored wedges, turning.
+        float wedge = 3.14159265f / 6.0f;
+        float a = atan2(p.y, p.x) + u.phase * 0.35f;
+        a = abs(fract(a / (2.0f * wedge)) * 2.0f - 1.0f) * wedge;
+        float reach = r * (1.25f - 0.35f * u.bass * amount);
+        float2 folded = rotate(float2(cos(a), sin(a)) * reach, u.phase * 0.22f)
+            + 0.18f * float2(sin(u.phase * 0.31f), cos(u.phase * 0.23f));
+        float3 plain = samplePhoto(photo, p, aspect, u.viewAspect);
+        float3 mirrored = samplePhoto(photo, folded, aspect, u.viewAspect);
+        color = mix(plain, mirrored, smoothstep(0.0f, 0.45f, amount));
+        color = hueShift(color, amount * (0.5f * sin(u.phase * 0.4f) + 0.6f * u.treble * r));
+    } else if (look == 2) {
+        // Liquid: the photo is painted on water, and the bass makes waves.
+        float depth = amount * (0.018f + 0.05f * u.bass + 0.02f * u.beat);
+        float2 q = p;
+        q += depth * float2(sin(p.y * 9.0f + u.phase * 2.1f), cos(p.x * 8.0f - u.phase * 1.7f));
+        q += depth * 0.6f * float2(sin(q.y * 19.0f - u.phase * 2.9f), cos(q.x * 17.0f + u.phase * 2.3f));
+        color = samplePhoto(photo, q, aspect, u.viewAspect);
+        float sheen = sin((q.x + q.y) * 14.0f + u.phase * 2.0f);
+        color = hueShift(color, amount * (0.9f * sheen * (0.35f + u.mid)));
+    } else if (look == 3) {
+        // Tunnel: fly down a tube lined with the photo.
+        float a = atan2(p.y, p.x) / 3.14159265f;
+        float depth = 0.32f / (r + 0.04f);
+        float twist = amount * 0.35f * sin(u.phase * 0.3f) * depth;
+        float2 wall = float2(abs(fract(a * 0.5f + twist * 0.2f + u.phase * 0.03f) * 2.0f - 1.0f) - 0.5f,
+                             depth * 0.5f + u.phase * 0.55f);
+        float3 plain = samplePhoto(photo, p, aspect, u.viewAspect);
+        float3 tube = samplePhoto(photo, wall, aspect, u.viewAspect);
+        // Dark at the far end, glowing a little with the bass.
+        tube *= smoothstep(0.0f, 0.22f, r) * (0.9f + 0.25f * u.bass);
+        tube = hueShift(tube, amount * (depth * 0.5f + u.phase * 0.3f));
+        color = mix(plain, tube, smoothstep(0.0f, 0.45f, amount));
+    } else if (look == 4) {
+        // Echoes: the last frame, a touch bigger, turned and tinted, shows
+        // through this one, so bright things leave trails.
+        // Only the photo is graded: grading the trail too would add up from
+        // frame to frame until the whole screen was one solid colour.
+        color = grade(samplePhoto(photo, p, aspect, u.viewAspect), u);
+        float2 back = rotate(screen, amount * 0.012f * sin(u.phase * 0.5f))
+            / (1.0f + amount * (0.012f + 0.03f * u.bass));
+        float2 backUV = float2(back.x / u.viewAspect, back.y) + float2(0.5f, 0.5f);
+        float3 trail = hueShift(last.sample(screenSampler, backUV, level(0.0f)).rgb, amount * 0.09f);
+        float keep = smoothstep(0.0f, 0.3f, amount) * (0.80f + 0.16f * amount - 0.06f * u.beat);
+        return mix(color, max(color * 0.8f, trail * 0.985f), keep);
+    } else if (look == 5) {
+        // Prism: red, green and blue come apart, and beats send out a ripple.
+        float2 outward = r > 0.0001f ? screen / r : float2(0.0f, 0.0f);
+        float ripple = sin(r * 34.0f - u.phase * 7.0f) * amount * (0.004f + 0.022f * u.beat);
+        float split = amount * (0.006f + 0.035f * u.treble + 0.03f * u.beat) * (0.3f + r * 1.6f);
+        float2 q = p + outward * ripple;
+        float2 apart = rotate(outward, 0.6f * sin(u.phase * 0.5f)) * split;
+        color = float3(samplePhoto(photo, q + apart, aspect, u.viewAspect).r,
+                       samplePhoto(photo, q, aspect, u.viewAspect).g,
+                       samplePhoto(photo, q - apart, aspect, u.viewAspect).b);
+    } else if (look == 6) {
+        // Acid: brightness becomes a drifting rainbow, in bands.
+        color = samplePhoto(photo, p, aspect, u.viewAspect);
+        float l = luma(color);
+        float turn = l * (1.3f + 0.8f * u.mid) + u.phase * 0.22f + 0.15f * r;
+        float3 rainbow = float3(0.5f, 0.5f, 0.5f)
+            + 0.5f * cos(6.2831853f * (float3(turn, turn, turn) + float3(0.0f, 0.33f, 0.67f)));
+        float contour = 0.88f + 0.12f * cos(l * 40.0f - u.phase * 2.0f);
+        // Keeps the photo's light and shade, so it stays recognisable.
+        rainbow *= (0.25f + 0.95f * l) * contour;
+        color = mix(color, rainbow, amount * (0.6f + 0.3f * u.bass));
+    } else {
+        // Pulse: the photo as it is, moving with the music.
+        color = samplePhoto(photo, p, aspect, u.viewAspect);
+        color = hueShift(color, amount * 0.35f * u.treble * sin(u.phase));
+    }
+
+    return grade(color, u);
+}
+
+fragment float4 visualizerEffects(VertexOut in [[stage_in]],
+                                  constant Uniforms &u [[buffer(0)]],
+                                  texture2d<float> photoA [[texture(0)]],
+                                  texture2d<float> photoB [[texture(1)]],
+                                  texture2d<float> last [[texture(2)]]) {
+    float fade = smoothstep(0.0f, 1.0f, u.fade);
+    float3 color = drawPhoto(photoA, last, in.uv, u.aspectA, u.effectA, u.ageA, u);
+    if (fade > 0.0f) {
+        float3 next = drawPhoto(photoB, last, in.uv, u.aspectB, u.effectB, u.ageB, u);
+        color = mix(color, next, fade);
+    }
+    return float4(color, 1.0f);
+}
+
+/// The offscreen picture to the screen, with darker corners.
+fragment float4 visualizerScreen(VertexOut in [[stage_in]],
+                                 texture2d<float> picture [[texture(0)]]) {
+    float3 color = picture.sample(screenSampler, in.uv, level(0.0f)).rgb;
+    float edge = length(in.uv - float2(0.5f, 0.5f));
+    return float4(color * (1.0f - 0.45f * smoothstep(0.35f, 0.75f, edge)), 1.0f);
+}

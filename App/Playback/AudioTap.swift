@@ -18,6 +18,16 @@ final class TapState: @unchecked Sendable {
     /// Count of buffers processed, so tests and logs can tell it's running.
     let buffers = Atomic<UInt64>(0)
 
+    /// Whether to measure the bands below, as 0/1. Only while the photo
+    /// slideshow is up, so it costs nothing otherwise.
+    let analysing = Atomic<UInt32>(0)
+    /// Bass, middle and treble of the latest buffer (RMS), as Float bits.
+    let bass = Atomic<UInt32>(0)
+    let mid = Atomic<UInt32>(0)
+    let treble = Atomic<UInt32>(0)
+    /// Count of band measurements, bumped after each is stored.
+    let bandReadings = Atomic<UInt64>(0)
+
     func set(gainDB: Double) {
         gain.store(Float(pow(10, gainDB / 20)).bitPattern, ordering: .relaxed)
     }
@@ -25,6 +35,11 @@ final class TapState: @unchecked Sendable {
     var currentRMS: Float { Float(bitPattern: rms.load(ordering: .relaxed)) }
     var currentPeak: Float { Float(bitPattern: peak.load(ordering: .relaxed)) }
     var currentReduction: Float { Float(bitPattern: reduction.load(ordering: .relaxed)) }
+    var currentBands: Bands {
+        Bands(bass: Float(bitPattern: bass.load(ordering: .relaxed)),
+              mid: Float(bitPattern: mid.load(ordering: .relaxed)),
+              treble: Float(bitPattern: treble.load(ordering: .relaxed)))
+    }
 }
 
 /// One tap's own working state, touched only by the audio thread. Each item
@@ -35,6 +50,7 @@ private final class TapContext {
     var isFloat = false
     var envelope: Float = 1
     var releaseCoefficient: Float = 0.9995
+    var splitter = BandSplitter(sampleRate: 44_100)
 
     init(shared: TapState) { self.shared = shared }
 }
@@ -99,6 +115,7 @@ private let tapPrepare: MTAudioProcessingTapPrepareCallback = { tap, _, format i
     let rate = Float(asbd.mSampleRate > 0 ? asbd.mSampleRate : 44_100)
     context.releaseCoefficient = expf(-1 / (0.3 * rate))
     context.envelope = 1
+    context.splitter = BandSplitter(sampleRate: rate)
 }
 
 private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, bufferList, framesOut, flagsOut in
@@ -118,6 +135,8 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, 
     var peak: Float = 0
     var minEnvelope: Float = 1
     let count = Int(framesOut.pointee)
+    let analysing = state.analysing.load(ordering: .relaxed) != 0
+    var splitter = context.splitter
 
     // Buffers are usually one per channel (non-interleaved); handle both.
     // (No arrays here: nothing on this thread may allocate.)
@@ -139,6 +158,7 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, 
         if !enabled { envelope = 1 }
         minEnvelope = min(minEnvelope, envelope)
         let factor = gain * envelope
+        var frameSum: Float = 0
         for buffer in buffers {
             guard let data = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
             let stride = max(1, Int(buffer.mNumberChannels))
@@ -147,10 +167,20 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, 
                 data[frame * stride + c] = v
                 sumSquares += v * v
                 peak = max(peak, abs(v))
+                frameSum += v
             }
         }
+        if analysing { splitter.add(frameSum / Float(max(1, channels))) }
     }
     context.envelope = envelope
+    if analysing, count > 0 {
+        let bands = splitter.take()
+        state.bass.store(bands.bass.bitPattern, ordering: .relaxed)
+        state.mid.store(bands.mid.bitPattern, ordering: .relaxed)
+        state.treble.store(bands.treble.bitPattern, ordering: .relaxed)
+        state.bandReadings.add(1, ordering: .releasing)
+    }
+    context.splitter = splitter
     let samples = max(1, count * channels)
     state.rms.store(sqrtf(sumSquares / Float(samples)).bitPattern, ordering: .relaxed)
     state.peak.store(peak.bitPattern, ordering: .relaxed)

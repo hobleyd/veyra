@@ -57,6 +57,12 @@ struct SettingsView: View {
             }
 
             Section {
+                NavigationLink("Photo Slideshow") { VisualizerSettingsView() }
+            } footer: {
+                Text("Your photos, full screen, with effects that move to the music.")
+            }
+
+            Section {
                 Picker("Download quality", selection: Binding(
                     get: { model.maxBitrate },
                     set: { rate in Task { await model.setMaxBitrate(rate) } }

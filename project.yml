@@ -70,6 +70,7 @@ targets:
         # on the home network); AVPlayer and cover art go through ATS.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+        NSPhotoLibraryUsageDescription: Veyra shows your photos as a slideshow that moves with the music. They never leave your iPhone.
         NSLocalNetworkUsageDescription: Veyra connects to your AirSonic server on your local network.
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true

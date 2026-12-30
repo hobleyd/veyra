@@ -23,6 +23,10 @@ plays anywhere, including in the car through CarPlay.
 - **Waveforms.** Now Playing shows the whole song's waveform with what has played highlighted;
   drag along it to seek. Songs not yet measured (streamed) show a live waveform instead, and the
   mini player has a small live level meter.
+- **Photo slideshow (experimental).** Your photos fill the screen while music plays, bent by
+  psychedelic effects that follow the bass, middle and treble, and change on the beat. Open it from
+  Now Playing, or have it open by itself when music starts (Settings → Photo Slideshow, which also
+  picks the album, effect and strength). Tap it for controls.
 - **Shuffle that doesn't repeat.** Playlists, smart lists, artists and the whole library play in
   random order, and every song plays once before any repeats. When a cycle finishes, the next
   one starts, and never with the song that just played. The engine remembers each cycle, so
@@ -55,6 +59,7 @@ plays anywhere, including in the car through CarPlay.
     App/
       Core/        Engine (the FFI), MusicService (typed API), models, settings, sync monitor
       Playback/    Player, PlayQueue (the queue's rules), AudioTap (levelling + metering)
+      Visualizer/  the photo slideshow: hearing the music, photos, Metal effects
       ViewModels/  the screens' logic
       Views/       SwiftUI screens
       CarPlay/     the CarPlay scene
@@ -82,6 +87,7 @@ You need Rust (via rustup) with the iOS targets, Xcode 26 or later, and XcodeGen
 
     rustup target add aarch64-apple-ios aarch64-apple-ios-sim
     brew install xcodegen
+    xcodebuild -downloadComponent MetalToolchain   # once, for the slideshow's effects
     xcodegen generate
     open Veyra.xcodeproj
 

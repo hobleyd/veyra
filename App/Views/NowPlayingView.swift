@@ -6,6 +6,7 @@ struct NowPlayingView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var scrubbing: Double?
     @State private var showQueue = false
+    @State private var showSlideshow = false
 
     var body: some View {
         NavigationStack {
@@ -20,6 +21,11 @@ struct NowPlayingView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Close", systemImage: "chevron.down") { dismiss() }
                 }
+                if player.current != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Photo Slideshow", systemImage: "photo.on.rectangle.angled") { showSlideshow = true }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(showQueue ? "Now Playing" : "Queue", systemImage: showQueue ? "music.note" : "list.bullet") {
                         withAnimation { showQueue.toggle() }
@@ -28,6 +34,7 @@ struct NowPlayingView: View {
             }
         }
         .presentationDragIndicator(.visible)
+        .photoSlideshow(isPresented: $showSlideshow)
     }
 
     private func nowPlaying(_ song: Song) -> some View {

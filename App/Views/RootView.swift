@@ -11,6 +11,7 @@ struct RootView: View {
         return ServerSettings.load().isComplete ? 0 : 3
     }
     @State private var showNowPlaying = RootView.debugNowPlaying
+    @State private var showSlideshow = false
 
     private static var debugNowPlaying: Bool {
         #if DEBUG
@@ -42,6 +43,7 @@ struct RootView: View {
         .sheet(isPresented: $showNowPlaying) {
             NowPlayingView()
         }
+        .photoSlideshow(isPresented: $showSlideshow, active: !showNowPlaying)
     }
 }
 
