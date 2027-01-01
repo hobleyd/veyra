@@ -21,7 +21,10 @@ final class Player: ObservableObject {
     static let shared = Player(service: EngineMusicService.shared)
 
     @Published private(set) var state = PlayQueue() {
-        didSet { queueChanged = true }
+        didSet {
+            queueChanged = true
+            remote?.queueChanged()
+        }
     }
     @Published private(set) var isPlaying = false
     @Published private(set) var elapsed: Double = 0
@@ -32,6 +35,12 @@ final class Player: ObservableObject {
     @Published private(set) var analysis: SongAnalysis?
     /// Whether songs are levelled to the same loudness (Settings).
     @Published private(set) var levelling = true
+
+    /// The Chromecast that's playing instead of this phone, if one is.
+    @Published private(set) var remote: RemotePlayer?
+
+    /// Where the song is right now (`elapsed` is only published twice a second).
+    var time: Double { remote?.time ?? player.currentTime().seconds }
 
     var current: Song? { state.current }
     var queue: [Song] { state.items }
@@ -198,6 +207,7 @@ final class Player: ObservableObject {
     func pause() {
         resumeAfterInterruption = false
         player.pause()
+        remote?.pause()
         isPlaying = false
         updateNowPlaying()
         save(force: true)
@@ -211,7 +221,13 @@ final class Player: ObservableObject {
             updateNowPlaying()
             return
         }
-        if player.currentItem == nil {
+        if let remote, remote.isLoaded {
+            remote.play()
+            isPlaying = true
+            updateNowPlaying()
+            return
+        }
+        if remote != nil || player.currentItem == nil {
             load(play: true, at: elapsed)
             return
         }
@@ -263,6 +279,12 @@ final class Player: ObservableObject {
     }
 
     func seek(to seconds: Double) {
+        if let remote {
+            remote.seek(to: seconds)
+            elapsed = seconds
+            updateNowPlaying()
+            return
+        }
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600)) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateNowPlaying() }
         }
@@ -332,6 +354,7 @@ final class Player: ObservableObject {
         queueGeneration += 1
         pendingItem = nil
         player.replaceCurrentItem(with: nil)
+        remote?.stop()
         state.clear()
         isPlaying = false
         elapsed = 0
@@ -381,6 +404,16 @@ final class Player: ObservableObject {
         player.pause()
         if play { markPlayed() }
 
+        if let remote {
+            pendingItem = nil
+            player.replaceCurrentItem(with: nil)
+            remote.load(at: seconds)
+            loadAnalysis(of: song)
+            updateNowPlaying()
+            save(force: true)
+            return
+        }
+
         // Without this, a seek in a variable-bitrate MP3 lands on a guess, and
         // the time the player reports is off from then on, which lyrics show
         // up. It means scanning the file, so it's too slow for a stream.
@@ -429,6 +462,10 @@ final class Player: ObservableObject {
 
     func finishedSong() {
         if repeatMode == .one {
+            if remote != nil {
+                load(play: true)
+                return
+            }
             seek(to: 0)
             player.play()
             return
@@ -438,7 +475,11 @@ final class Player: ObservableObject {
     }
 
     func tick(_ time: CMTime) {
-        let t = time.seconds
+        // (The phone's own player is stopped while a Chromecast plays.)
+        if remote == nil { tick(time.seconds) }
+    }
+
+    private func tick(_ t: Double) {
         guard t.isFinite else { return }
         elapsed = t
         #if DEBUG
@@ -464,6 +505,81 @@ final class Player: ObservableObject {
 
     func setError(_ message: String?) {
         lastError = message
+    }
+
+    // MARK: - Chromecast
+
+    /// Moves playback to `remote`. `adopting`: it's already playing (the app
+    /// was away), so find out what rather than start it again.
+    func connect(_ remote: RemotePlayer, adopting: Bool = false) {
+        guard self.remote == nil else { return }
+        loadToken += 1
+        pendingItem = nil
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        self.remote = remote
+        if !adopting, current != nil { remote.load(at: elapsed) }
+        if let current, analysis == nil { loadAnalysis(of: current) }
+        updateNowPlaying()
+    }
+
+    /// Back to this phone, paused where the TV had got to.
+    func disconnectRemote() {
+        guard remote != nil else { return }
+        remote = nil
+        remoteStopped()
+    }
+
+    /// The Chromecast stopped, other than by finishing a song.
+    func remoteStopped() {
+        isPlaying = false
+        updateNowPlaying()
+        save(force: true)
+    }
+
+    func remoteTick(_ time: Double, playing: Bool) {
+        if playing != isPlaying {
+            isPlaying = playing
+            updateNowPlaying()
+        }
+        tick(time)
+    }
+
+    /// The Chromecast is playing `songId`. It moves through its queue by
+    /// itself, possibly by several songs while the iPhone was asleep.
+    /// `moved` is false if this is the first we've heard from it.
+    func remoteMoved(to songId: String, moved: Bool) {
+        if let steps = state.steps(to: songId, moved: moved) {
+            guard steps > 0 else { return }
+            for _ in 0..<steps {
+                scrobbleIfDue(force: true)
+                guard state.advance() else { break }
+                scrobbled = false
+                markPlayed()
+            }
+        } else if let i = state.items.firstIndex(where: { $0.id == songId }), state.jump(to: i) {
+            // Someone went back, with the TV's own remote.
+            scrobbled = false
+        } else {
+            return
+        }
+        guard let song = current else { return }
+        // A rebuild the queue was waiting on is out of date now.
+        _ = edited()
+        elapsed = 0
+        duration = Double(song.duration ?? 0)
+        loadAnalysis(of: song)
+        updateNowPlaying()
+        save(force: true)
+    }
+
+    private func loadAnalysis(of song: Song) {
+        analysis = nil
+        Task {
+            let measured = try? await service.songAnalysis(id: song.id)
+            guard remote != nil, current?.id == song.id else { return }
+            analysis = measured ?? nil
+        }
     }
 
     // MARK: - Remembering the queue

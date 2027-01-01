@@ -107,6 +107,7 @@ fn analysis_is_stored_and_reset_by_a_new_download() {
     db.mark_downloaded("2", "music/2.flac", 10, None).unwrap();
     assert_eq!(db.analysis_pending().unwrap(), 2);
     let result = crate::analysis::Analysis {
+        bands: Vec::new(),
         loudness: -9.5,
         peak: 0.98,
         gain_db: -6.5,
@@ -155,6 +156,7 @@ fn damaged_files_are_listed_worst_first() {
         db.mark_downloaded(id, &format!("music/{id}.m4a"), 10, None).unwrap();
     }
     let partial = crate::analysis::Analysis {
+        bands: Vec::new(),
         loudness: -12.0, peak: 0.9, gain_db: -4.0, waveform: vec![], seconds: 100.0, decoded: 0.55,
     };
     db.set_analysis("1", &partial).unwrap();

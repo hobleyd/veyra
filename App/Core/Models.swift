@@ -37,6 +37,19 @@ struct Song: Codable, Identifiable, Hashable {
     }
 }
 
+/// Where a Chromecast gets a song from: the server, in a format it plays.
+struct CastSource: Codable, Equatable {
+    var url: String
+    var contentType: String
+    var coverUrl: String?
+}
+
+/// A downloaded song's bass, middle and treble, `hz` times a second.
+struct SongBands: Codable, Equatable {
+    var hz: Int
+    var bands: [UInt8]
+}
+
 struct Album: Codable, Identifiable, Hashable {
     let id: String
     var name: String

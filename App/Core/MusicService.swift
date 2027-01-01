@@ -52,6 +52,11 @@ protocol MusicService: Sendable {
     func cyclePlayed(collection: String, songId: String) async throws
     func songAnalysis(id: String) async throws -> SongAnalysis?
 
+    // Chromecast
+    func castSource(for song: Song) async throws -> CastSource
+    /// Nil if it isn't downloaded. Decodes the file, so it takes a moment.
+    func songBands(id: String) async throws -> SongBands?
+
     // Lyrics
     /// Saved ones, or looked up (which fails when offline).
     func lyrics(for song: Song) async throws -> SongLyrics
@@ -141,6 +146,17 @@ struct EngineMusicService: MusicService {
     }
     func songAnalysis(id: String) async throws -> SongAnalysis? {
         try await call("song_analysis", ["id": id], as: SongAnalysis?.self)
+    }
+
+    func castSource(for song: Song) async throws -> CastSource {
+        var args: [String: Any] = ["id": song.id]
+        if let suffix = song.suffix { args["suffix"] = suffix }
+        if let bitRate = song.bitRate { args["bitRate"] = bitRate }
+        if let coverArt = song.coverArt { args["coverArt"] = coverArt }
+        return try await call("cast_url", args)
+    }
+    func songBands(id: String) async throws -> SongBands? {
+        try await call("song_bands", ["id": id], as: SongBands?.self)
     }
 
     func lyrics(for song: Song) async throws -> SongLyrics {

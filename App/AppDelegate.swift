@@ -55,6 +55,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         }
         #endif
         _ = Player.shared
+        CastController.shared.start()
         SyncMonitor.shared.autoStart()
         return true
     }
@@ -68,6 +69,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             let config = UISceneConfiguration(name: "CarPlay", sessionRole: connectingSceneSession.role)
             config.sceneClass = CPTemplateApplicationScene.self
             config.delegateClass = CarPlaySceneDelegate.self
+            return config
+        }
+        if connectingSceneSession.role == .windowExternalDisplayNonInteractive {
+            let config = UISceneConfiguration(name: "TV", sessionRole: connectingSceneSession.role)
+            config.delegateClass = ExternalDisplaySceneDelegate.self
             return config
         }
         let config = UISceneConfiguration(name: "Phone", sessionRole: connectingSceneSession.role)

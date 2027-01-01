@@ -25,11 +25,21 @@ settings:
     # signed with such a profile. The release workflow picks one from the
     # profile it's given. See README "CarPlay".
     VEYRA_ENTITLEMENTS: VeyraCarPlay
+    # The page a Chromecast shows. CC1AD845 is Google's own player (music
+    # only). Put Veyra's here once it's registered: README "Chromecast".
+    VEYRA_CAST_APP_ID: CC1AD845
+packages:
+  GoogleCast:
+    url: https://github.com/googlecast/google-cast-ios-sdk
+    exactVersion: 4.8.6
 targets:
   Veyra:
     type: application
     platform: iOS
     sources: [App]
+    dependencies:
+      - package: GoogleCast
+        product: GoogleCastDynamic
     preBuildScripts:
       - name: Build Rust engine
         script: '"$PROJECT_DIR/scripts/build-rust.sh"'
@@ -70,15 +80,22 @@ targets:
         # on the home network); AVPlayer and cover art go through ATS.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSPhotoLibraryUsageDescription: Veyra shows your photos as a slideshow that moves with the music. They never leave your iPhone.
+        NSPhotoLibraryUsageDescription: Veyra shows your photos as a slideshow that moves with the music. They stay on your iPhone, unless you play to your TV.
         NSSpeechRecognitionUsageDescription: Veyra writes down the lyrics of your songs for the slideshow. This happens on your iPhone.
-        NSLocalNetworkUsageDescription: Veyra connects to your AirSonic server on your local network.
+        NSLocalNetworkUsageDescription: Veyra connects to your AirSonic server on your local network, and plays to Chromecasts.
+        # How Chromecasts are found.
+        NSBonjourServices: [_googlecast._tcp, _$(VEYRA_CAST_APP_ID)._googlecast._tcp]
+        VeyraCastAppID: $(VEYRA_CAST_APP_ID)
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
           UISceneConfigurations:
             UIWindowSceneSessionRoleApplication:
               - UISceneConfigurationName: Phone
                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).PhoneSceneDelegate
+            # An Apple TV (Screen Mirroring) or a plugged-in screen.
+            UIWindowSceneSessionRoleExternalDisplayNonInteractive:
+              - UISceneConfigurationName: TV
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).ExternalDisplaySceneDelegate
             CPTemplateApplicationSceneSessionRoleApplication:
               - UISceneConfigurationName: CarPlay
                 UISceneClassName: CPTemplateApplicationScene

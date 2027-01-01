@@ -44,7 +44,8 @@ extension Player {
     }
 
     private func interrupted(_ note: Notification) {
-        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+        // A call on the iPhone needn't stop the music on the TV.
+        guard remote == nil, let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         switch type {
         case .began:
@@ -90,7 +91,7 @@ extension Player {
     /// speaker: calls shuffle Bluetooth between its music and call profiles,
     /// which iOS can also report as the old device going away.
     private func routeChanged(_ note: Notification) {
-        guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+        guard remote == nil, let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
               AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
         // A call has the audio; the end of the interruption checks the route.
         if inInterruption { return }

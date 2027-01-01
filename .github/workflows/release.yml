@@ -20,6 +20,10 @@ jobs:
       - name: Test the Rust engine
         working-directory: core
         run: cargo test
+      - name: Test the Chromecast page
+        run: |
+          tools/cast_shader.py --check
+          node --test tools/cast_test.js
 
   # Compiles the app for a device without signing, so a pull request shows
   # whether it still builds on a clean machine.

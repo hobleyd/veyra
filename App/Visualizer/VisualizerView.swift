@@ -12,6 +12,8 @@ final class VisualizerModel: ObservableObject {
     private let player = Player.shared
     private let photos = PhotoSource()
     private var opening: Task<Void, Never>?
+    /// The slideshows that are up: the phone's, a TV's, or both.
+    private static var open = Set<ObjectIdentifier>()
 
     init() {
         renderer = try? VisualizerRenderer(player: player, settings: .shared) { [weak self] in
@@ -20,7 +22,9 @@ final class VisualizerModel: ObservableObject {
     }
 
     func start() {
+        Self.open.insert(ObjectIdentifier(self))
         player.tapState.analysing.store(1, ordering: .relaxed)
+        Self.keepAwake()
         guard opening == nil else { return }
         opening = Task {
             photosDenied = await !PhotoSource.requestAccess()
@@ -29,8 +33,14 @@ final class VisualizerModel: ObservableObject {
     }
 
     func stop() {
-        player.tapState.analysing.store(0, ordering: .relaxed)
-        UIApplication.shared.isIdleTimerDisabled = false
+        Self.open.remove(ObjectIdentifier(self))
+        if Self.open.isEmpty { player.tapState.analysing.store(0, ordering: .relaxed) }
+        Self.keepAwake()
+    }
+
+    /// Keeps the screen on, but only while there's music to watch.
+    static func keepAwake() {
+        UIApplication.shared.isIdleTimerDisabled = !open.isEmpty && Player.shared.isPlaying
     }
 
     /// The next photo, or the song's cover when there are no photos.
@@ -51,11 +61,16 @@ struct VisualizerView: View {
     @StateObject private var lyrics = LyricsModel()
     @ObservedObject private var player = Player.shared
     @ObservedObject private var settings = VisualizerSettings.shared
+    @ObservedObject private var cast = CastController.shared
+    @ObservedObject private var tv = ExternalDisplay.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var showControls = true
     /// Bumped by every touch of the controls, to put off hiding them.
     @State private var touches = 0
+
+    /// A TV that's showing the lyrics does the finding of them too.
+    private var showsLyrics: Bool { settings.showsLyrics && !cast.showsPhotos && !tv.isConnected }
 
     var body: some View {
         ZStack {
@@ -72,7 +87,7 @@ struct VisualizerView: View {
                 ContentUnavailableView("Can't Show the Slideshow", systemImage: "photo.on.rectangle.angled",
                                        description: Text("The graphics couldn't be started on this iPhone."))
             }
-            if settings.showsLyrics { LyricsOverlay(lyrics: lyrics, player: player) }
+            if showsLyrics { LyricsOverlay(lyrics: lyrics, player: player) }
             if showControls || voiceOver || model.renderer == nil {
                 controls.transition(.opacity)
             }
@@ -85,15 +100,12 @@ struct VisualizerView: View {
             if !Task.isCancelled { withAnimation { showControls = false } }
         }
         // Starts again when the song changes, and stops when this closes.
-        .task(id: settings.showsLyrics ? player.current?.id : nil) {
-            await lyrics.load(settings.showsLyrics ? player.current : nil)
+        .task(id: showsLyrics ? player.current?.id : nil) {
+            await lyrics.load(showsLyrics ? player.current : nil)
         }
         .onAppear { model.start() }
         .onDisappear { model.stop() }
-        // Keep the screen on, but only while there's music to watch.
-        .onChange(of: player.isPlaying, initial: true) { _, playing in
-            UIApplication.shared.isIdleTimerDisabled = playing
-        }
+        .onChange(of: player.isPlaying) { VisualizerModel.keepAwake() }
         .onChange(of: settings.effect) { touches += 1 }
         .onChange(of: settings.intensity) { touches += 1 }
     }
@@ -116,9 +128,11 @@ struct VisualizerView: View {
                     .frame(width: 44, height: 44)
                     .background(.ultraThinMaterial, in: Circle())
                 Spacer()
-                if settings.showsLyrics, let note = lyricsNote {
+                if showsLyrics, let note = lyricsNote {
                     Text(note).font(.footnote).foregroundStyle(.secondary)
                 }
+                CastButton().frame(width: 36, height: 36)
+                RoutePicker().frame(width: 36, height: 36)
                 Toggle("Lyrics", systemImage: "quote.bubble", isOn: $settings.showsLyrics)
                     .toggleStyle(.button)
                     .labelStyle(.iconOnly)
@@ -172,7 +186,7 @@ struct VisualizerView: View {
     }
 }
 
-private struct MetalView: UIViewRepresentable {
+struct MetalView: UIViewRepresentable {
     let renderer: VisualizerRenderer
 
     func makeUIView(context: Context) -> MTKView {
@@ -206,7 +220,9 @@ private struct PhotoSlideshow: ViewModifier {
             .onChange(of: player.isPlaying) { _, playing in
                 // Not when the car or the lock screen started it.
                 guard playing, active, VisualizerSettings.shared.opensWithMusic,
-                      UIApplication.shared.applicationState == .active else { return }
+                      UIApplication.shared.applicationState == .active,
+                      // Nor when it's already on a TV.
+                      !CastController.shared.showsPhotos, !ExternalDisplay.shared.isConnected else { return }
                 isPresented = true
             }
     }
@@ -241,7 +257,7 @@ struct VisualizerSettingsView: View {
             } header: {
                 Text("Photos")
             } footer: {
-                Text("Photos change on the beat. They're only shown, never copied or sent anywhere.")
+                Text("Photos change on the beat. They stay on the iPhone, unless you play to a Chromecast or Apple TV: then they're sent straight to it, and not kept there.")
             }
 
             Section {

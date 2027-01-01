@@ -33,10 +33,15 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_googlecast._tcp</string>
+		<string>_$(VEYRA_CAST_APP_ID)._googlecast._tcp</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Veyra connects to your AirSonic server on your local network.</string>
+	<string>Veyra connects to your AirSonic server on your local network, and plays to Chromecasts.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Veyra shows your photos as a slideshow that moves with the music. They never leave your iPhone.</string>
+	<string>Veyra shows your photos as a slideshow that moves with the music. They stay on your iPhone, unless you play to your TV.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Veyra writes down the lyrics of your songs for the slideshow. This happens on your iPhone.</string>
 	<key>UIApplicationSceneManifest</key>
@@ -54,6 +59,15 @@
 					<string>CarPlay</string>
 					<key>UISceneDelegateClassName</key>
 					<string>$(PRODUCT_MODULE_NAME).CarPlaySceneDelegate</string>
+				</dict>
+			</array>
+			<key>UIWindowSceneSessionRoleExternalDisplayNonInteractive</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>TV</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).ExternalDisplaySceneDelegate</string>
 				</dict>
 			</array>
 			<key>UIWindowSceneSessionRoleApplication</key>
@@ -77,5 +91,7 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
+	<key>VeyraCastAppID</key>
+	<string>$(VEYRA_CAST_APP_ID)</string>
 </dict>
 </plist>

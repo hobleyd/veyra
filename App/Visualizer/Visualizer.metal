@@ -101,18 +101,20 @@ static float2 squareOrigin(float2 cell, float2 grid, float moves, float seed) {
 
 constant float echoRings = 10.0f;
 
-/// Which of Echoes' rings is at radius `r`, from 0 in the middle.
-static float ringAt(float r) {
-    return min(floor(r / 0.056f), echoRings - 1.0f);
+/// Which of Echoes' rings is at radius `r`, from 0 in the middle. They reach
+/// to the corners, whatever the screen's shape.
+static float ringAt(float r, float viewAspect) {
+    float corner = 0.5f * sqrt(viewAspect * viewAspect + 1.0f);
+    return min(floor(r / corner * echoRings), echoRings - 1.0f);
 }
 
-/// How far Echoes has turned the ring at radius `r` after `beats` beats. Each
+/// How far Echoes has turned ring number `ring` after `beats` beats. Each
 /// beat turns two or three of the ten rings, in a scattered order, so four
 /// give them all a half turn. (Rings next to each other in that order are
 /// always an odd number apart, so both ways show at once.)
-static float ringAngle(float r, float beats, float seed) {
+static float ringAngle(float ring, float beats, float seed) {
     float pass = floor(beats / 4.0f);
-    float place = wrap(ringAt(r) * (seed < 8.0f ? 3.0f : 7.0f) + seed + pass * 4.0f, echoRings);
+    float place = wrap(ring * (seed < 8.0f ? 3.0f : 7.0f) + seed + pass * 4.0f, echoRings);
     float group = floor(place * 4.0f / echoRings);
     // Quickest on the beat itself, then gliding to a stop.
     float left = 1.0f - clamp(beats - pass * 4.0f - group, 0.0f, 1.0f);
@@ -181,10 +183,11 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
         // Only the photo is graded: grading the trail too would add up from
         // frame to frame until the whole screen was one solid colour.
         // Every other ring, and its trails, goes the opposite way.
-        float way = wrap(ringAt(r), 2.0f) < 0.5f ? 1.0f : -1.0f;
+        float ring = ringAt(r, u.viewAspect);
+        float way = wrap(ring, 2.0f) < 0.5f ? 1.0f : -1.0f;
         // Under some of the trails a ring of the photo turns as well.
-        float angle = ringAngle(r, swirl.x, u.swirlSeed);
-        float step = angle - ringAngle(r, swirl.y, u.swirlSeed);
+        float angle = ringAngle(ring, swirl.x, u.swirlSeed);
+        float step = angle - ringAngle(ring, swirl.y, u.swirlSeed);
         color = grade(samplePhoto(photo, rotate(p, -way * u.swirlDirection * angle), aspect, u.viewAspect), u);
         // Only just outwards, so the trails are arcs rather than streaks.
         float2 back = rotate(screen, -way * (drift + u.swirlDirection * step * 1.3f)) / (1.0f + amount * 0.004f);
@@ -215,7 +218,8 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
         color = mix(color, rainbow, amount * (0.6f + 0.3f * u.bass));
     } else if (look == 6) {
         // Sliding Squares: the photo cut up and its squares slid about.
-        float2 grid = float2(6.0f, max(1.0f, round(6.0f / u.viewAspect)));
+        // Six across the screen's short side.
+        float2 grid = round(6.0f * float2(max(1.0f, u.viewAspect), max(1.0f, 1.0f / u.viewAspect)));
         float2 cell = squareOrigin(uv * grid, grid, squares, u.squaresSeed);
         float2 from = cell / grid;
         float2 q = float2((from.x - 0.5f) * u.viewAspect, from.y - 0.5f) / zoom;

@@ -95,6 +95,11 @@ final class FakeMusicService: MusicService, @unchecked Sendable {
     }
     func songAnalysis(id: String) async throws -> SongAnalysis? { nil }
 
+    func castSource(for song: Song) async throws -> CastSource {
+        CastSource(url: "http://server/\(song.id)", contentType: "audio/mpeg", coverUrl: nil)
+    }
+    func songBands(id: String) async throws -> SongBands? { nil }
+
     var lyricsResult: Result<SongLyrics, Error> = .success(SongLyrics(source: .none, lines: []))
     func lyrics(for song: Song) async throws -> SongLyrics { record("lyrics \(song.id)"); return try lyricsResult.get() }
     func saveGeneratedLyrics(songId: String, lines: [LyricLine]) async throws {

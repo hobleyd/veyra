@@ -3,6 +3,7 @@ import SwiftUI
 
 struct NowPlayingView: View {
     @ObservedObject private var player = Player.shared
+    @ObservedObject private var cast = CastController.shared
     @Environment(\.dismiss) private var dismiss
     @State private var scrubbing: Double?
     @State private var showQueue = false
@@ -110,8 +111,11 @@ struct NowPlayingView: View {
             HStack {
                 if let e = player.lastError {
                     Text(e).font(.caption).foregroundStyle(.red).lineLimit(2)
+                } else if let name = cast.deviceName {
+                    Text("Playing on \(name)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
+                CastButton().frame(width: 36, height: 36)
                 RoutePicker().frame(width: 36, height: 36)
             }
             .padding(.horizontal, 24)

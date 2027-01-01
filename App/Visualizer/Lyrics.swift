@@ -143,20 +143,21 @@ struct LyricsOverlay: View {
     @ObservedObject var lyrics: LyricsModel
     /// Asked for the time here, as the player only publishes it twice a second.
     let player: Player
+    var fontSize: CGFloat = 34
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.1)) { _ in
-            let time = player.player.currentTime().seconds
+            let time = player.time
             let line = player.isLoading || !time.isFinite ? nil : LyricTiming.line(at: time, in: lyrics.lines)
             ZStack {
                 if let line {
                     VStack(spacing: 10) {
                         Text(line.text)
-                            .font(.system(.largeTitle, design: .rounded, weight: .heavy))
+                            .font(.system(size: fontSize, weight: .heavy, design: .rounded))
                             .minimumScaleFactor(0.5)
                             .multilineTextAlignment(.center)
                         if lyrics.isGenerated {
-                            Text("Auto-generated").font(.caption).opacity(0.7)
+                            Text("Auto-generated").font(.system(size: fontSize * 0.36)).opacity(0.7)
                         }
                     }
                     .foregroundStyle(.white)

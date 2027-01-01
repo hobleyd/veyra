@@ -31,6 +31,10 @@ plays anywhere, including in the car through CarPlay.
   the song's own file or [LRCLIB](https://lrclib.net); failing that, the iPhone transcribes the
   downloaded song, marked auto-generated. Each song is done once and kept on the phone (the
   Subsonic API has no way to save lyrics on the server).
+- **On the TV.** AirPlay sends the music anywhere AirPlay goes; mirror the iPhone to an Apple TV
+  (Control Centre → Screen Mirroring) and the TV fills with the slideshow and lyrics while the
+  phone keeps its controls. A Chromecast plays the music from the cast button in Now Playing, and
+  shows the slideshow and lyrics too once Veyra's page is registered (see "Chromecast").
 - **Shuffle that doesn't repeat.** Playlists, smart lists, artists and the whole library play in
   random order, and every song plays once before any repeats. When a cycle finishes, the next
   one starts, and never with the song that just played. The engine remembers each cycle, so
@@ -64,9 +68,11 @@ plays anywhere, including in the car through CarPlay.
       Core/        Engine (the FFI), MusicService (typed API), models, settings, sync monitor
       Playback/    Player, PlayQueue (the queue's rules), AudioTap (levelling + metering)
       Visualizer/  the photo slideshow: hearing the music, photos, Metal effects
+      Cast/        playing to a Chromecast, and sending it the slideshow
       ViewModels/  the screens' logic
       Views/       SwiftUI screens
       CarPlay/     the CarPlay scene
+    docs/cast/     the page a Chromecast shows: the same slideshow, in WebGL
     Tests/         XCTest: queue rules, view models (against a fake service), engine contract
     tools/         icon, install-to-iPhone, simulator, mock AirSonic server
 
@@ -123,6 +129,32 @@ entitlement. Apple has granted it to the team as an **Audio** app, it's turned o
 - **Renewing the profile** must keep CarPlay on the App ID, or TestFlight builds drop out of
   CarPlay. The CarPlay screens can also be tried in Xcode's CarPlay Simulator (I/O → External
   Displays → CarPlay).
+
+## Chromecast
+
+Out of the box Veyra uses Google's own player, so a Chromecast plays the music with its title and
+cover. For the slideshow and lyrics it has to load Veyra's page (`docs/cast/`), which Google
+requires to be registered:
+
+1. Put `docs/cast/` on an https address. GitHub Pages will do (repository Settings → Pages →
+   deploy from `main`, `/docs`), which makes it `https://<user>.github.io/veyra/cast/`.
+2. Register at the [Google Cast SDK Developer Console](https://cast.google.com/publish) (US$5,
+   once). Add a **Custom Receiver** with that address, and add your Chromecast by serial number.
+   Restart the Chromecast after about 15 minutes. Until the receiver is published, it only works
+   on devices added there.
+3. Put the application ID it gives you in `VEYRA_CAST_APP_ID` in `project.yml`, then run
+   `xcodegen generate` and build.
+
+How it works: the TV streams the songs from the AirSonic server itself, so it must be able to
+reach the server's address as it's set in Veyra, and that address, with its login token, is given
+to the TV. It gets the next 30 songs, so it carries on while the iPhone is locked. Photos, lyrics
+and each downloaded song's levels (measured beforehand, so the effects land on the beat) go from
+the phone straight to the TV over Cast's encrypted connection. While the phone is locked the TV
+goes round the last 8 photos it was sent. Loudness levelling doesn't apply on a Chromecast.
+
+The page's effects are made from `App/Visualizer/Visualizer.metal`: run `tools/cast_shader.py`
+after changing it (CI checks). `docs/cast/logic.js` is the slideshow's timing, and has to be kept
+in step with the Swift by hand; `node --test tools/cast_test.js` tests it.
 
 ## Releases
 

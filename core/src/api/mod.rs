@@ -11,7 +11,9 @@
 //! - `library`: what's on the phone
 //! - `playback`: plays, shuffle cycles, loudness and waveforms
 //! - `lyrics`: finding and saving lyrics
+//! - `cast`: what a Chromecast needs to play a song
 
+mod cast;
 mod library;
 mod lyrics;
 mod playback;
@@ -58,7 +60,7 @@ fn opt<T: for<'de> Deserialize<'de>>(args: &Value, key: &str) -> Option<T> {
 
 /// Each area's handler: `None` if the method isn't one of its own.
 type Handler = fn(&Core, &str, &Value) -> Option<Result<Value>>;
-const HANDLERS: &[Handler] = &[server::handle, smart::handle, syncing::handle, library::handle, playback::handle, lyrics::handle];
+const HANDLERS: &[Handler] = &[server::handle, smart::handle, syncing::handle, library::handle, playback::handle, lyrics::handle, cast::handle];
 
 impl Core {
     pub fn open(data_dir: impl Into<PathBuf>) -> Result<Core> {

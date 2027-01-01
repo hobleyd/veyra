@@ -45,6 +45,7 @@ pub const LIMITER_RANGE_DB: f64 = 6.0;
 pub const MAX_BOOST_DB: f64 = 12.0;
 pub const MAX_CUT_DB: f64 = -24.0;
 pub const WAVEFORM_BINS: usize = 240;
+pub const BANDS_HZ: u32 = 40;
 /// The waveform's floor: slices this quiet or quieter (dBFS RMS) are 0.
 pub const WAVEFORM_FLOOR_DB: f32 = -60.0;
 
@@ -60,6 +61,10 @@ pub struct Analysis {
     /// from [`WAVEFORM_FLOOR_DB`] (0) to 0 dBFS (255).
     pub waveform: Vec<u8>,
     pub seconds: f64,
+    /// Bass, middle and treble levels [`BANDS_HZ`] times a second (three
+    /// bytes each time): what the slideshow on a TV moves to. 255 times the
+    /// square root of the RMS level, which keeps quiet music from rounding away.
+    pub bands: Vec<u8>,
     /// How much of the file decoded (1.0 = all). Less means the file is
     /// damaged: playback will stop or skip at the same place.
     pub decoded: f64,
@@ -116,6 +121,50 @@ fn bin_waveform(blocks: &[f32], bins: usize) -> Vec<u8> {
         .collect()
 }
 
+/// The same two one-pole filters as BandSplitter in the app
+/// (App/Visualizer/MusicAnalysis.swift), so the TV and the phone agree.
+struct Bands {
+    low_k: f32,
+    mid_k: f32,
+    low: f32,
+    low_mid: f32,
+    sums: [f32; 3],
+    fill: usize,
+    len: usize,
+    out: Vec<u8>,
+}
+
+impl Bands {
+    fn new(rate: u32) -> Bands {
+        let k = |hz: f32| 1.0 - (-2.0 * std::f32::consts::PI * hz / rate as f32).exp();
+        Bands {
+            low_k: k(150.0),
+            mid_k: k(2_000.0),
+            low: 0.0,
+            low_mid: 0.0,
+            sums: [0.0; 3],
+            fill: 0,
+            len: (rate / BANDS_HZ).max(1) as usize,
+            out: Vec::new(),
+        }
+    }
+
+    fn add(&mut self, sample: f32) {
+        self.low += self.low_k * (sample - self.low);
+        self.low_mid += self.mid_k * (sample - self.low_mid);
+        for (sum, v) in self.sums.iter_mut().zip([self.low, self.low_mid - self.low, sample - self.low_mid]) {
+            *sum += v * v;
+        }
+        self.fill += 1;
+        if self.fill == self.len {
+            let n = self.len as f32;
+            self.out.extend(self.sums.iter().map(|s| (255.0 * (s / n).sqrt().sqrt()).round().min(255.0) as u8));
+            self.sums = [0.0; 3];
+            self.fill = 0;
+        }
+    }
+}
+
 /// Measures interleaved float samples as a decoder hands them over.
 pub struct Meter {
     meter: ebur128::EbuR128,
@@ -127,6 +176,7 @@ pub struct Meter {
     block_energy: f32,
     block_fill: usize,
     block_len: usize,
+    bands: Bands,
     frames: u64,
 }
 
@@ -145,6 +195,7 @@ impl Meter {
             block_energy: 0.0,
             block_fill: 0,
             block_len: (rate as usize / 20).max(1),
+            bands: Bands::new(rate),
             frames: 0,
         })
     }
@@ -169,6 +220,7 @@ impl Meter {
         let per_frame = 1.0 / self.channels as f32;
         for frame in samples.chunks_exact(self.channels) {
             self.block_energy += frame.iter().map(|s| s * s).sum::<f32>() * per_frame;
+            self.bands.add(frame.iter().sum::<f32>() * per_frame);
             self.block_fill += 1;
             if self.block_fill == self.block_len {
                 self.blocks.push(self.block_energy / self.block_len as f32);
@@ -195,6 +247,7 @@ impl Meter {
             gain_db: track_gain_db(loudness, peak),
             waveform: bin_waveform(&self.blocks, WAVEFORM_BINS),
             seconds: self.frames as f64 / self.rate as f64,
+            bands: self.bands.out,
             decoded: 1.0,
         })
     }

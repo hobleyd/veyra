@@ -194,3 +194,37 @@ fn generated_lyrics_are_kept_even_if_empty() {
     assert_eq!(core.call("lyrics", &song).unwrap(), json!({"source": "generated", "lines": []}));
     assert_eq!(s.count("lrclib/search"), 1);
 }
+
+#[test]
+fn cast_urls_are_ones_a_chromecast_can_play() {
+    let (_s, core, _dir) = core();
+    let cast = |args: Value| core.call("cast_url", &args).unwrap();
+    let flac = cast(json!({"id": "s1", "suffix": "FLAC", "coverArt": "al1"}));
+    assert_eq!(flac["contentType"], "audio/flac");
+    assert!(flac["url"].as_str().unwrap().contains("format=raw"));
+    assert!(flac["coverUrl"].as_str().unwrap().contains("getCoverArt"));
+    assert_eq!(cast(json!({"id": "s1", "suffix": "m4a", "bitRate": 256}))["contentType"], "audio/mp4");
+    // Apple Lossless and the unknown are converted.
+    for args in [json!({"id": "s1", "suffix": "m4a", "bitRate": 900}), json!({"id": "s1", "suffix": "ape"}), json!({"id": "s1"})] {
+        let c = cast(args);
+        assert_eq!(c["contentType"], "audio/mpeg");
+        assert!(c["url"].as_str().unwrap().contains("format=mp3"));
+    }
+    core.call("set_max_bitrate", &json!({"maxBitrate": 192})).unwrap();
+    let limited = cast(json!({"id": "s1", "suffix": "flac"}));
+    assert!(limited["url"].as_str().unwrap().contains("maxBitRate=192"));
+}
+
+#[test]
+fn bands_follow_the_music() {
+    let (_s, core, dir) = core();
+    assert_eq!(core.call("song_bands", &json!({"id": "nope"})).unwrap(), Value::Null);
+    for (name, hz, loudest) in [("low", 50.0, 0), ("middle", 600.0, 1), ("high", 9000.0, 2)] {
+        let path = dir.0.join(format!("{name}.wav"));
+        crate::analysis::tests::write_sine_wav(&path, hz, -12.0, 2.0);
+        let a = crate::analysis::analyze(&path, &AtomicBool::new(false)).unwrap();
+        assert_eq!(a.bands.len() as u32, 2 * crate::analysis::BANDS_HZ * 3);
+        let last = &a.bands[a.bands.len() - 3..];
+        assert_eq!((0..3).max_by_key(|i| last[*i]), Some(loudest), "{name}: {last:?}");
+    }
+}
