@@ -51,6 +51,11 @@ protocol MusicService: Sendable {
     func cycleOrder(collection: String, songIds: [String], start: String?) async throws -> CycleOrder
     func cyclePlayed(collection: String, songId: String) async throws
     func songAnalysis(id: String) async throws -> SongAnalysis?
+
+    // Lyrics
+    /// Saved ones, or looked up (which fails when offline).
+    func lyrics(for song: Song) async throws -> SongLyrics
+    func saveGeneratedLyrics(songId: String, lines: [LyricLine]) async throws
 }
 
 /// The real thing, over the Rust engine.
@@ -136,6 +141,17 @@ struct EngineMusicService: MusicService {
     }
     func songAnalysis(id: String) async throws -> SongAnalysis? {
         try await call("song_analysis", ["id": id], as: SongAnalysis?.self)
+    }
+
+    func lyrics(for song: Song) async throws -> SongLyrics {
+        var args: [String: Any] = ["id": song.id, "title": song.title]
+        if let artist = song.artist { args["artist"] = artist }
+        if let album = song.album { args["album"] = album }
+        if let duration = song.duration { args["duration"] = duration }
+        return try await call("lyrics", args)
+    }
+    func saveGeneratedLyrics(songId: String, lines: [LyricLine]) async throws {
+        try await run("save_generated_lyrics", ["id": songId, "lines": lines.map { ["time": $0.time, "text": $0.text] as [String: Any] }])
     }
 }
 

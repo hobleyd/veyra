@@ -29,6 +29,11 @@ final class VisualizerSettings: ObservableObject {
         didSet { defaults.set(albumID, forKey: "visualizer.album") }
     }
 
+    /// Whether to show lyrics, which looks songs up on LRCLIB.
+    @Published var showsLyrics: Bool {
+        didSet { defaults.set(showsLyrics, forKey: "visualizer.lyrics") }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         opensWithMusic = defaults.bool(forKey: "visualizer.opensWithMusic")
@@ -36,5 +41,6 @@ final class VisualizerSettings: ObservableObject {
         intensity = defaults.object(forKey: "visualizer.intensity") as? Double ?? 0.7
         secondsPerPhoto = defaults.object(forKey: "visualizer.secondsPerPhoto") as? Int ?? 10
         albumID = defaults.string(forKey: "visualizer.album")
+        showsLyrics = defaults.object(forKey: "visualizer.lyrics") as? Bool ?? true
     }
 }

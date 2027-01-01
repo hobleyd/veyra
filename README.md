@@ -27,6 +27,10 @@ plays anywhere, including in the car through CarPlay.
   psychedelic effects that follow the bass, middle and treble, and change on the beat. Open it from
   Now Playing, or have it open by itself when music starts (Settings → Photo Slideshow, which also
   picks the album, effect and strength). Tap it for controls.
+- **Lyrics (experimental).** The slideshow shows each line as it's sung. Time-synced lyrics come from
+  the song's own file or [LRCLIB](https://lrclib.net); failing that, the iPhone transcribes the
+  downloaded song, marked auto-generated. Each song is done once and kept on the phone (the
+  Subsonic API has no way to save lyrics on the server).
 - **Shuffle that doesn't repeat.** Playlists, smart lists, artists and the whole library play in
   random order, and every song plays once before any repeats. When a cycle finishes, the next
   one starts, and never with the song that just played. The engine remembers each cycle, so

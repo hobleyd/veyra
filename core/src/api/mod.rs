@@ -10,8 +10,10 @@
 //! - `syncing`: what is set to sync, and running a sync
 //! - `library`: what's on the phone
 //! - `playback`: plays, shuffle cycles, loudness and waveforms
+//! - `lyrics`: finding and saving lyrics
 
 mod library;
+mod lyrics;
 mod playback;
 mod present;
 mod server;
@@ -56,7 +58,7 @@ fn opt<T: for<'de> Deserialize<'de>>(args: &Value, key: &str) -> Option<T> {
 
 /// Each area's handler: `None` if the method isn't one of its own.
 type Handler = fn(&Core, &str, &Value) -> Option<Result<Value>>;
-const HANDLERS: &[Handler] = &[server::handle, smart::handle, syncing::handle, library::handle, playback::handle];
+const HANDLERS: &[Handler] = &[server::handle, smart::handle, syncing::handle, library::handle, playback::handle, lyrics::handle];
 
 impl Core {
     pub fn open(data_dir: impl Into<PathBuf>) -> Result<Core> {

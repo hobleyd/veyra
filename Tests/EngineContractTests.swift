@@ -63,6 +63,15 @@ final class EngineContractTests: XCTestCase {
         XCTAssertEqual(Set(rest.order), ["a", "c"])
     }
 
+    func testGeneratedLyricsRoundTrip() async throws {
+        let lines = [LyricLine(time: 1.5, text: "Uh huh"), LyricLine(time: 4, text: "")]
+        try await service.saveGeneratedLyrics(songId: "s1", lines: lines)
+        // (Saved, so this doesn't go to the network.)
+        let song = try JSONDecoder().decode(Song.self, from: Data(#"{"id":"s1","title":"Atomic"}"#.utf8))
+        let saved = try await service.lyrics(for: song)
+        XCTAssertEqual(saved, SongLyrics(source: .generated, lines: lines))
+    }
+
     func testServerCallsSayWhatsMissing() async {
         do {
             _ = try await service.artists()

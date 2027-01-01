@@ -24,6 +24,11 @@ impl Error {
         Error::new("cancelled")
     }
 
+    /// Whether a web server answered that there's no such thing (HTTP 404).
+    pub fn is_not_found(&self) -> bool {
+        self.code.is_none() && self.message == "the server answered HTTP 404"
+    }
+
     pub fn is_cancelled(&self) -> bool {
         self.code.is_none() && self.message == "cancelled"
     }

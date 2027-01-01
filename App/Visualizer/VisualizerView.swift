@@ -48,6 +48,7 @@ final class VisualizerModel: ObservableObject {
 /// Tap for the controls.
 struct VisualizerView: View {
     @StateObject private var model = VisualizerModel()
+    @StateObject private var lyrics = LyricsModel()
     @ObservedObject private var player = Player.shared
     @ObservedObject private var settings = VisualizerSettings.shared
     @Environment(\.dismiss) private var dismiss
@@ -71,6 +72,7 @@ struct VisualizerView: View {
                 ContentUnavailableView("Can't Show the Slideshow", systemImage: "photo.on.rectangle.angled",
                                        description: Text("The graphics couldn't be started on this iPhone."))
             }
+            if settings.showsLyrics { LyricsOverlay(lyrics: lyrics, player: player) }
             if showControls || voiceOver || model.renderer == nil {
                 controls.transition(.opacity)
             }
@@ -82,6 +84,10 @@ struct VisualizerView: View {
             try? await Task.sleep(for: .seconds(5))
             if !Task.isCancelled { withAnimation { showControls = false } }
         }
+        // Starts again when the song changes, and stops when this closes.
+        .task(id: settings.showsLyrics ? player.current?.id : nil) {
+            await lyrics.load(settings.showsLyrics ? player.current : nil)
+        }
         .onAppear { model.start() }
         .onDisappear { model.stop() }
         // Keep the screen on, but only while there's music to watch.
@@ -90,6 +96,15 @@ struct VisualizerView: View {
         }
         .onChange(of: settings.effect) { touches += 1 }
         .onChange(of: settings.intensity) { touches += 1 }
+    }
+
+    private var lyricsNote: String? {
+        switch lyrics.status {
+        case .looking: "Finding lyrics…"
+        case .generating: "Generating lyrics…"
+        case .unavailable: "No lyrics"
+        case .idle, .ready: nil
+        }
     }
 
     private var controls: some View {
@@ -101,6 +116,13 @@ struct VisualizerView: View {
                     .frame(width: 44, height: 44)
                     .background(.ultraThinMaterial, in: Circle())
                 Spacer()
+                if settings.showsLyrics, let note = lyricsNote {
+                    Text(note).font(.footnote).foregroundStyle(.secondary)
+                }
+                Toggle("Lyrics", systemImage: "quote.bubble", isOn: $settings.showsLyrics)
+                    .toggleStyle(.button)
+                    .labelStyle(.iconOnly)
+                    .font(.title3)
             }
             Spacer()
             VStack(spacing: 14) {
@@ -220,6 +242,14 @@ struct VisualizerSettingsView: View {
                 Text("Photos")
             } footer: {
                 Text("Photos change on the beat. They're only shown, never copied or sent anywhere.")
+            }
+
+            Section {
+                Toggle("Show Lyrics", isOn: $settings.showsLyrics)
+            } header: {
+                Text("Lyrics")
+            } footer: {
+                Text("Veyra looks each song up once on LRCLIB, a free public lyrics database, which is sent its title, artist, album and length. If it isn't there and the song is downloaded, the iPhone writes the lyrics down by listening to the file. Those are marked auto-generated, and will have mistakes. Lyrics are kept on the iPhone.")
             }
 
             Section {

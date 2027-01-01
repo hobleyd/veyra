@@ -37,6 +37,8 @@
 	<string>Veyra connects to your AirSonic server on your local network.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Veyra shows your photos as a slideshow that moves with the music. They never leave your iPhone.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Veyra writes down the lyrics of your songs for the slideshow. This happens on your iPhone.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -163,3 +163,34 @@ fn shuffle_cycle_survives_a_restart() {
     assert_eq!(next.len(), 6);
     assert_ne!(next[0], rest[1]);
 }
+
+#[test]
+fn lyrics_are_looked_up_once_and_kept() {
+    let (s, core, _dir) = core();
+    let song = json!({"id": "s1", "title": "Atomic", "artist": "Blondie", "duration": 278});
+    // Offline isn't "there are none": nothing is saved, so it's asked again.
+    s.set_offline(true);
+    assert!(core.call("lyrics", &song).is_err());
+    s.set_offline(false);
+    s.reply("lrclib/get", r#"{"duration":278,"syncedLyrics":"[00:12.50]Uh huh"}"#);
+    let expected = json!({"source": "lrclib", "lines": [{"time": 12.5, "text": "Uh huh"}]});
+    assert_eq!(core.call("lyrics", &song).unwrap(), expected);
+    s.set_offline(true);
+    assert_eq!(core.call("lyrics", &song).unwrap(), expected);
+    assert_eq!(s.count("lrclib/get"), 1);
+}
+
+#[test]
+fn generated_lyrics_are_kept_even_if_empty() {
+    let (s, core, _dir) = core();
+    let song = json!({"id": "s1", "title": "Atomic", "artist": "Blondie", "duration": 278});
+    assert_eq!(core.call("lyrics", &song).unwrap()["source"], "none");
+    assert_eq!(core.call("lyrics", &song).unwrap()["source"], "none");
+    assert_eq!(s.count("lrclib/search"), 1, "a no is remembered");
+
+    core.call("save_generated_lyrics", &json!({"id": "s1", "lines": [{"time": 1.0, "text": "Oh"}]})).unwrap();
+    assert_eq!(core.call("lyrics", &song).unwrap(), json!({"source": "generated", "lines": [{"time": 1.0, "text": "Oh"}]}));
+    core.call("save_generated_lyrics", &json!({"id": "s1", "lines": []})).unwrap();
+    assert_eq!(core.call("lyrics", &song).unwrap(), json!({"source": "generated", "lines": []}));
+    assert_eq!(s.count("lrclib/search"), 1);
+}

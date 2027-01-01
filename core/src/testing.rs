@@ -20,11 +20,16 @@ pub struct FakeServer {
     pub requests: Mutex<Vec<String>>,
     /// A download whose URL contains this is "stopped by the user" part way.
     cancel_on: Mutex<Option<String>>,
+    offline: AtomicBool,
 }
 
-fn method_of(url: &str) -> &str {
-    let after = url.split("/rest/").nth(1).unwrap_or("");
-    after.split('?').next().unwrap_or("")
+/// `ping` for AirSonic's `/rest/ping`, `lrclib/get` for LRCLIB's `/api/get`.
+fn method_of(url: &str) -> String {
+    let path = url.split('?').next().unwrap_or("");
+    match path.split_once("lrclib.net/api/") {
+        Some((_, method)) => format!("lrclib/{method}"),
+        None => path.split("/rest/").nth(1).unwrap_or("").to_string(),
+    }
 }
 
 impl FakeServer {
@@ -65,6 +70,11 @@ impl FakeServer {
         *self.cancel_on.lock().unwrap() = Some(fragment.to_string());
     }
 
+    /// Makes every `get` fail as if there were no network.
+    pub fn set_offline(&self, offline: bool) {
+        self.offline.store(offline, std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub fn count(&self, method: &str) -> usize {
         self.requests.lock().unwrap().iter().filter(|u| method_of(u) == method).count()
     }
@@ -84,7 +94,16 @@ impl FakeServer {
 
 impl Transport for FakeServer {
     fn get(&self, url: &str) -> Result<Vec<u8>> {
-        self.find(url).map(|(b, _)| b).ok_or_else(|| Error::new(format!("no fake reply for {url}")))
+        if self.offline.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(Error::new("couldn't reach the server: offline"));
+        }
+        self.find(url).map(|(b, _)| b).ok_or_else(|| {
+            if url.contains("lrclib.net") {
+                Error::new("the server answered HTTP 404")
+            } else {
+                Error::new(format!("no fake reply for {url}"))
+            }
+        })
     }
 
     fn download(

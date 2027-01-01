@@ -11,6 +11,7 @@ mod analysis;
 mod covers;
 mod cycles;
 mod items;
+mod lyrics;
 mod scrobbles;
 mod smart;
 mod songs;
@@ -18,6 +19,7 @@ mod songs;
 mod tests;
 
 pub use analysis::SongAnalysis;
+pub use lyrics::SongLyrics;
 
 use crate::error::Result;
 use crate::model::Song;
@@ -236,6 +238,7 @@ impl Db {
         conn.execute_batch("pragma journal_mode = wal; pragma foreign_keys = on;")?;
         let mut db = Db { conn };
         db.migrate()?;
+        db.create_lyrics()?;
         if db.setting("presets")?.is_none() {
             for (name, rule) in PRESETS {
                 db.conn.execute("insert into smart_lists(name, rule, preset) values (?, ?, 1)", params![name, rule])?;

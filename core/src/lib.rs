@@ -4,6 +4,7 @@
 //! - `smart`: smart lists (decades, genres, recently added…)
 //! - `db`: the phone's library and what is set to sync
 //! - `sync`: downloads and clean-up
+//! - `lyrics`: time-synced lyrics, from files or LRCLIB
 //! - `api` + `ffi`: what the Swift app calls
 
 pub mod analysis;
@@ -12,6 +13,7 @@ pub mod cycle;
 pub mod db;
 pub mod error;
 pub mod ffi;
+pub mod lyrics;
 pub mod model;
 pub mod smart;
 pub mod subsonic;

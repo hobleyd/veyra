@@ -94,6 +94,12 @@ final class FakeMusicService: MusicService, @unchecked Sendable {
         _ = lock.withLock { played.insert(songId) }
     }
     func songAnalysis(id: String) async throws -> SongAnalysis? { nil }
+
+    var lyricsResult: Result<SongLyrics, Error> = .success(SongLyrics(source: .none, lines: []))
+    func lyrics(for song: Song) async throws -> SongLyrics { record("lyrics \(song.id)"); return try lyricsResult.get() }
+    func saveGeneratedLyrics(songId: String, lines: [LyricLine]) async throws {
+        record("saveGeneratedLyrics \(songId) \(lines.map(\.text))")
+    }
 }
 
 extension Album {
