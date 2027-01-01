@@ -5,7 +5,7 @@ using namespace metal;
 // photos crossfade, both are drawn. The result goes to an offscreen texture
 // that the next frame can read back (`last`), which is what Echoes smears.
 
-/// Must match VisualizerUniforms in VisualizerRenderer.swift: 16 floats.
+/// Must match VisualizerUniforms in VisualizerRenderer.swift: 18 floats.
 struct Uniforms {
     float phase;        // time that runs with the music
     float viewAspect;   // width / height
@@ -23,6 +23,8 @@ struct Uniforms {
     float intensity;    // the listener's setting, 0...1
     float squares;      // Sliding Squares' moves made on photo A; 0 = whole
     float squaresSeed;  // which moves those are
+    float swirlAngle;   // how far Echoes has turned photo A
+    float swirlStep;    // and its trails, in this frame
 };
 
 struct VertexOut {
@@ -103,7 +105,7 @@ static float3 grade(float3 color, constant Uniforms &u) {
 }
 
 static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv,
-                        float aspect, float effect, float age, float squares, constant Uniforms &u) {
+                        float aspect, float effect, float age, float squares, float2 swirl, constant Uniforms &u) {
     float2 screen = float2((uv.x - 0.5f) * u.viewAspect, uv.y - 0.5f);
     float r = length(screen);
     float amount = u.intensity;
@@ -155,11 +157,11 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
         // this one, so bright things leave trails that swirl round the photo.
         // Only the photo is graded: grading the trail too would add up from
         // frame to frame until the whole screen was one solid colour.
-        color = grade(samplePhoto(photo, p, aspect, u.viewAspect), u);
-        // Always the same way round, faster with the bass, and only just
-        // outwards, so the trails are arcs rather than streaks.
-        float turn = amount * (0.03f + 0.025f * u.bass + 0.015f * u.beat);
-        float2 back = rotate(screen, -turn) / (1.0f + amount * 0.004f);
+        // The photo turns too, more slowly (see EchoSwirl).
+        color = grade(samplePhoto(photo, rotate(p, -swirl.x), aspect, u.viewAspect), u);
+        // Always the same way round, and only just outwards, so the trails
+        // are arcs rather than streaks.
+        float2 back = rotate(screen, -swirl.y) / (1.0f + amount * 0.004f);
         float2 backUV = float2(back.x / u.viewAspect, back.y) + float2(0.5f, 0.5f);
         float3 trail = hueShift(last.sample(screenSampler, backUV, level(0.0f)).rgb, amount * 0.07f);
         float keep = smoothstep(0.0f, 0.3f, amount) * (0.95f + 0.03f * amount);
@@ -211,9 +213,9 @@ fragment float4 visualizerEffects(VertexOut in [[stage_in]],
                                   texture2d<float> photoB [[texture(1)]],
                                   texture2d<float> last [[texture(2)]]) {
     float fade = smoothstep(0.0f, 1.0f, u.fade);
-    float3 color = drawPhoto(photoA, last, in.uv, u.aspectA, u.effectA, u.ageA, u.squares, u);
+    float3 color = drawPhoto(photoA, last, in.uv, u.aspectA, u.effectA, u.ageA, u.squares, float2(u.swirlAngle, u.swirlStep), u);
     if (fade > 0.0f) {
-        float3 next = drawPhoto(photoB, last, in.uv, u.aspectB, u.effectB, u.ageB, 0.0f, u);
+        float3 next = drawPhoto(photoB, last, in.uv, u.aspectB, u.effectB, u.ageB, 0.0f, float2(0.0f, 0.0f), u);
         color = mix(color, next, fade);
     }
     return float4(color, 1.0f);

@@ -126,6 +126,39 @@ final class VisualizerTests: XCTestCase {
         XCTAssertTrue(squares.isWhole)
     }
 
+    func testEchoesEndsUprightInTimeWhateverTheMusic() {
+        for hold in [5.0, 10, 20, 30, 60] {
+            for push in [0.0, 0.5, 1] {
+                var swirl = EchoSwirl()
+                var time = 0.0, trails = 0.0, last = 0.0
+                while !swirl.isFinished, time < hold * 2 {
+                    swirl.advance(by: 1.0 / 60, push: push, hold: hold, strength: 0.7, playing: true)
+                    XCTAssertGreaterThanOrEqual(swirl.angle, last)
+                    last = swirl.angle
+                    trails += swirl.trailStep
+                    time += 1.0 / 60
+                }
+                XCTAssertLessThan(time, hold + SlideClock.beatPatience)
+                let turns = swirl.angle / (2 * .pi)
+                XCTAssertGreaterThanOrEqual(turns, 1)
+                XCTAssertEqual(turns, turns.rounded(), accuracy: 1e-9)
+                XCTAssertEqual(swirl.angle, trails * 0.3, accuracy: 1e-6)
+                swirl.advance(by: 1, push: 1, hold: hold, strength: 0.7, playing: true)
+                XCTAssertEqual(swirl.trailStep, 0)
+            }
+        }
+    }
+
+    func testEchoesKeepsThePhotoStillWhenPausedOrGentle() {
+        var swirl = EchoSwirl()
+        swirl.advance(by: 1, push: 1, hold: 10, strength: 0.7, playing: false)
+        XCTAssertEqual(swirl.angle, 0)
+        swirl.advance(by: 1, push: 1, hold: 10, strength: 0.1, playing: true)
+        XCTAssertEqual(swirl.angle, 0)
+        XCTAssertGreaterThan(swirl.trailStep, 0)
+        XCTAssertTrue(swirl.isFinished)
+    }
+
     /// A clock with its first photo up.
     private func startedClock() -> SlideClock {
         var clock = SlideClock()
@@ -159,6 +192,6 @@ final class VisualizerTests: XCTestCase {
     func testRendererStarts() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no GPU here") }
         XCTAssertNoThrow(try VisualizerRenderer.Pipelines(device: device))
-        XCTAssertEqual(MemoryLayout<VisualizerUniforms>.size, 16 * MemoryLayout<Float>.size)
+        XCTAssertEqual(MemoryLayout<VisualizerUniforms>.size, 18 * MemoryLayout<Float>.size)
     }
 }

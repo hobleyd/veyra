@@ -90,6 +90,55 @@ struct SquareShuffle {
     }
 }
 
+/// Echoes' turning. The photo goes round with the trails, at `photoShare` of
+/// their speed, and always makes whole turns: it's upright again, with the
+/// trails settled, by the time the next photo is due.
+struct EchoSwirl {
+    static let photoShare = 0.3
+    private static let secondsPerTurn = 10.0
+    /// Time for the trails to fade into the photo once it stops.
+    private static let settle = 0.5
+    /// Below this strength (and so with Reduce Motion) the photo stays still.
+    private static let leastStrength = 0.2
+
+    /// How far round the photo is, in radians.
+    private(set) var angle = 0.0
+    /// How far the trails turned in the latest frame.
+    private(set) var trailStep = 0.0
+    private(set) var isFinished = false
+    private var progress = 0.0
+    private var elapsed = 0.0
+    private var turns: Double?
+
+    /// `push` is how hard the music is driving it, about 0...1: it hurries
+    /// and slows the turning, but not when it ends.
+    mutating func advance(by dt: Double, push: Double, hold: Double, strength: Double, playing: Bool) {
+        trailStep = 0
+        guard playing else { return }
+        guard strength >= Self.leastStrength || turns != nil else {
+            // Just the trails turn.
+            isFinished = true
+            trailStep = dt * strength * (1.8 + 1.5 * push)
+            return
+        }
+        guard !isFinished || turns == nil else { return }
+        isFinished = false
+        let whole = turns ?? max(1, (hold / Self.secondsPerTurn).rounded())
+        turns = whole
+        elapsed += dt
+        let left = max(0.25, hold - Self.settle - elapsed)
+        progress += dt * (1 - progress) / left * (0.6 + 0.8 * push)
+        if progress > 0.998 {
+            progress = 1
+            isFinished = true
+        }
+        // Eases in and out.
+        let now = whole * 2 * .pi * progress * progress * (3 - 2 * progress)
+        trailStep = (now - angle) / Self.photoShare
+        angle = now
+    }
+}
+
 /// When to move to the next photo: on the first beat once this one has had
 /// its time, or shortly after if no beat comes.
 struct SlideClock {
