@@ -381,7 +381,12 @@ final class Player: ObservableObject {
         player.pause()
         if play { markPlayed() }
 
-        let item = AVPlayerItem(url: url)
+        // Without this, a seek in a variable-bitrate MP3 lands on a guess, and
+        // the time the player reports is off from then on, which lyrics show
+        // up. It means scanning the file, so it's too slow for a stream.
+        let item = AVPlayerItem(asset: AVURLAsset(url: url, options: [
+            AVURLAssetPreferPreciseDurationAndTimingKey: url.isFileURL,
+        ]))
         item.preferredForwardBufferDuration = 30
         pendingItem = item
         itemStatus = item.observe(\.status) { [weak self] item, _ in
