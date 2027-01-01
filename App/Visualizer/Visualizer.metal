@@ -5,7 +5,7 @@ using namespace metal;
 // photos crossfade, both are drawn. The result goes to an offscreen texture
 // that the next frame can read back (`last`), which is what Echoes smears.
 
-/// Must match VisualizerUniforms in VisualizerRenderer.swift: 18 floats.
+/// Must match VisualizerUniforms in VisualizerRenderer.swift: 21 floats.
 struct Uniforms {
     float phase;        // time that runs with the music
     float viewAspect;   // width / height
@@ -23,8 +23,11 @@ struct Uniforms {
     float intensity;    // the listener's setting, 0...1
     float squares;      // Sliding Squares' moves made on photo A; 0 = whole
     float squaresSeed;  // which moves those are
-    float swirlAngle;   // how far Echoes has turned photo A
-    float swirlStep;    // and its trails, in this frame
+    float swirl;        // Echoes' passes made on photo A (see EchoSwirl)
+    float swirlBefore;  // the same, a frame ago
+    float swirlSeed;    // the order its rings turn in
+    float swirlDrift;   // how far all its trails turn in this frame
+    float swirlDirection; // 1 or -1
 };
 
 struct VertexOut {
@@ -96,6 +99,19 @@ static float2 squareOrigin(float2 cell, float2 grid, float moves, float seed) {
     return cell;
 }
 
+/// How far Echoes has turned the ring at radius `r` after `passes` passes. In
+/// each pass the rings make a half turn each, in a scattered order, with
+/// about three of the ten on the go at once.
+static float ringAngle(float r, float passes, float seed) {
+    const float rings = 10.0f;
+    const float together = 3.0f;
+    float ring = min(floor(r / 0.056f), rings - 1.0f);
+    float pass = floor(passes);
+    float place = wrap(ring * (seed < 8.0f ? 3.0f : 7.0f) + seed + pass * 4.0f, rings);
+    float turned = clamp(((passes - pass) * (rings - 1.0f + together) - place) / together, 0.0f, 1.0f);
+    return 3.14159265f * (pass + smoothstep(0.0f, 1.0f, turned));
+}
+
 /// Colours deepen with the music. Brightness barely moves with the beat, on
 /// purpose: no flashing.
 static float3 grade(float3 color, constant Uniforms &u) {
@@ -105,7 +121,7 @@ static float3 grade(float3 color, constant Uniforms &u) {
 }
 
 static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv,
-                        float aspect, float effect, float age, float squares, float2 swirl, constant Uniforms &u) {
+                        float aspect, float effect, float age, float squares, float2 swirl, float drift, constant Uniforms &u) {
     float2 screen = float2((uv.x - 0.5f) * u.viewAspect, uv.y - 0.5f);
     float r = length(screen);
     float amount = u.intensity;
@@ -157,10 +173,12 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
         // this one, so bright things leave trails that swirl round the photo.
         // Only the photo is graded: grading the trail too would add up from
         // frame to frame until the whole screen was one solid colour.
-        // The photo turns too, more slowly (see EchoSwirl).
-        color = grade(samplePhoto(photo, rotate(p, -swirl.x), aspect, u.viewAspect), u);
+        // Under some of the trails a ring of the photo turns as well.
+        float angle = ringAngle(r, swirl.x, u.swirlSeed);
+        float step = angle - ringAngle(r, swirl.y, u.swirlSeed);
+        color = grade(samplePhoto(photo, rotate(p, -u.swirlDirection * angle), aspect, u.viewAspect), u);
         // Only just outwards, so the trails are arcs rather than streaks.
-        float2 back = rotate(screen, -swirl.y) / (1.0f + amount * 0.004f);
+        float2 back = rotate(screen, -drift - u.swirlDirection * step * 1.6f) / (1.0f + amount * 0.004f);
         float2 backUV = float2(back.x / u.viewAspect, back.y) + float2(0.5f, 0.5f);
         float3 trail = hueShift(last.sample(screenSampler, backUV, level(0.0f)).rgb, amount * 0.07f);
         float keep = smoothstep(0.0f, 0.3f, amount) * (0.95f + 0.03f * amount);
@@ -212,9 +230,9 @@ fragment float4 visualizerEffects(VertexOut in [[stage_in]],
                                   texture2d<float> photoB [[texture(1)]],
                                   texture2d<float> last [[texture(2)]]) {
     float fade = smoothstep(0.0f, 1.0f, u.fade);
-    float3 color = drawPhoto(photoA, last, in.uv, u.aspectA, u.effectA, u.ageA, u.squares, float2(u.swirlAngle, u.swirlStep), u);
+    float3 color = drawPhoto(photoA, last, in.uv, u.aspectA, u.effectA, u.ageA, u.squares, float2(u.swirl, u.swirlBefore), u.swirlDrift, u);
     if (fade > 0.0f) {
-        float3 next = drawPhoto(photoB, last, in.uv, u.aspectB, u.effectB, u.ageB, 0.0f, float2(0.0f, 0.0f), u);
+        float3 next = drawPhoto(photoB, last, in.uv, u.aspectB, u.effectB, u.ageB, 0.0f, float2(0.0f, 0.0f), 0.0f, u);
         color = mix(color, next, fade);
     }
     return float4(color, 1.0f);

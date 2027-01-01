@@ -130,21 +130,22 @@ final class VisualizerTests: XCTestCase {
         for hold in [5.0, 10, 20, 30, 60] {
             for (push, direction) in [(0.0, 1.0), (0.5, -1), (1, 1), (1, -1)] {
                 var swirl = EchoSwirl(direction: direction)
-                var time = 0.0, trails = 0.0, last = 0.0
+                var time = 0.0, last = 0.0
                 while !swirl.isFinished, time < hold * 2 {
                     swirl.advance(by: 1.0 / 60, push: push, hold: hold, strength: 0.7, playing: true)
-                    XCTAssertGreaterThanOrEqual(swirl.angle * direction, last * direction)
-                    last = swirl.angle
-                    trails += swirl.trailStep
+                    XCTAssertEqual(swirl.positionBefore, last)
+                    XCTAssertGreaterThanOrEqual(swirl.position, last)
+                    XCTAssertGreaterThanOrEqual(swirl.drift * direction, 0)
+                    last = swirl.position
                     time += 1.0 / 60
                 }
                 XCTAssertLessThan(time, hold + SlideClock.beatPatience)
-                let turns = swirl.angle * direction / (2 * .pi)
-                XCTAssertGreaterThanOrEqual(turns, 1)
-                XCTAssertEqual(turns, turns.rounded(), accuracy: 1e-9)
-                XCTAssertEqual(swirl.angle, trails * 0.3, accuracy: 1e-6)
+                // An even number of half turns: upright.
+                XCTAssertGreaterThanOrEqual(swirl.position, 2)
+                XCTAssertEqual(swirl.position.truncatingRemainder(dividingBy: 2), 0)
                 swirl.advance(by: 1, push: 1, hold: hold, strength: 0.7, playing: true)
-                XCTAssertEqual(swirl.trailStep, 0)
+                XCTAssertEqual(swirl.positionBefore, swirl.position)
+                XCTAssertEqual(swirl.drift, 0)
             }
         }
     }
@@ -156,10 +157,10 @@ final class VisualizerTests: XCTestCase {
     func testEchoesKeepsThePhotoStillWhenPausedOrGentle() {
         var swirl = EchoSwirl(direction: 1)
         swirl.advance(by: 1, push: 1, hold: 10, strength: 0.7, playing: false)
-        XCTAssertEqual(swirl.angle, 0)
+        XCTAssertEqual(swirl.position, 0)
         swirl.advance(by: 1, push: 1, hold: 10, strength: 0.1, playing: true)
-        XCTAssertEqual(swirl.angle, 0)
-        XCTAssertGreaterThan(swirl.trailStep, 0)
+        XCTAssertEqual(swirl.position, 0)
+        XCTAssertGreaterThan(swirl.drift, 0)
         XCTAssertTrue(swirl.isFinished)
     }
 
@@ -196,6 +197,6 @@ final class VisualizerTests: XCTestCase {
     func testRendererStarts() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no GPU here") }
         XCTAssertNoThrow(try VisualizerRenderer.Pipelines(device: device))
-        XCTAssertEqual(MemoryLayout<VisualizerUniforms>.size, 18 * MemoryLayout<Float>.size)
+        XCTAssertEqual(MemoryLayout<VisualizerUniforms>.size, 21 * MemoryLayout<Float>.size)
     }
 }

@@ -90,12 +90,13 @@ struct SquareShuffle {
     }
 }
 
-/// Echoes' turning. The photo goes round with the trails, at `photoShare` of
-/// their speed, and always makes whole turns: it's upright again, with the
-/// trails settled, by the time the next photo is due.
+/// Echoes' turning. Trails swirl over the whole photo, and under some of them
+/// the photo turns too: it's cut into rings, a few of which are turning at
+/// any moment. In each pass every ring makes a half turn, so the photo ends
+/// up upside down, then upright again after the next. There's always an even
+/// number of passes, done by the time the next photo is due.
 struct EchoSwirl {
-    static let photoShare = 0.3
-    private static let secondsPerTurn = 10.0
+    private static let secondsPerPass = 5.0
     /// Time for the trails to fade into the photo once it stops.
     private static let settle = 0.5
     /// Below this strength (and so with Reduce Motion) the photo stays still.
@@ -103,33 +104,40 @@ struct EchoSwirl {
 
     /// 1 or -1: which way round this photo goes, picked at random.
     let direction: Double
+    /// Picks the order the rings turn in.
+    let seed = Double(Int.random(in: 0..<16))
 
-    /// How far round the photo is, in radians.
-    private(set) var angle = 0.0
-    /// How far the trails turned in the latest frame.
-    private(set) var trailStep = 0.0
+    /// Passes made, with a fraction while one is going on. The shader works
+    /// out from it how far each ring has turned.
+    private(set) var position = 0.0
+    /// What it was the frame before.
+    private(set) var positionBefore = 0.0
+    /// How far all the trails turned in the latest frame, in radians.
+    private(set) var drift = 0.0
     private(set) var isFinished = false
     private var progress = 0.0
     private var elapsed = 0.0
-    private var turns: Double?
+    private var passes: Double?
 
     init(direction: Double = Bool.random() ? 1 : -1) { self.direction = direction }
 
     /// `push` is how hard the music is driving it, about 0...1: it hurries
     /// and slows the turning, but not when it ends.
     mutating func advance(by dt: Double, push: Double, hold: Double, strength: Double, playing: Bool) {
-        trailStep = 0
+        positionBefore = position
+        drift = 0
         guard playing else { return }
-        guard strength >= Self.leastStrength || turns != nil else {
+        let swirl = direction * dt * strength * (1.8 + 1.5 * push)
+        guard strength >= Self.leastStrength || passes != nil else {
             // Just the trails turn.
             isFinished = true
-            trailStep = direction * dt * strength * (1.8 + 1.5 * push)
+            drift = swirl
             return
         }
-        guard !isFinished || turns == nil else { return }
+        guard !isFinished || passes == nil else { return }
         isFinished = false
-        let whole = turns ?? max(1, (hold / Self.secondsPerTurn).rounded())
-        turns = whole
+        let all = passes ?? 2 * max(1, (hold / (2 * Self.secondsPerPass)).rounded())
+        passes = all
         elapsed += dt
         let left = max(0.25, hold - Self.settle - elapsed)
         progress += dt * (1 - progress) / left * (0.6 + 0.8 * push)
@@ -137,10 +145,8 @@ struct EchoSwirl {
             progress = 1
             isFinished = true
         }
-        // Eases in and out.
-        let now = direction * whole * 2 * .pi * progress * progress * (3 - 2 * progress)
-        trailStep = (now - angle) / Self.photoShare
-        angle = now
+        position = all * progress
+        drift = swirl * min(1, (1 - progress) * 8)
     }
 }
 
