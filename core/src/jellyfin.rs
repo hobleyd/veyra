@@ -239,11 +239,13 @@ impl Login {
         Ok(all)
     }
 
-    /// Ids of photos picked at random: from a library or album, or all.
-    pub fn random(&self, http: &dyn Transport, count: u32, album: Option<&str>) -> Result<Vec<String>> {
+    /// Ids of photos picked at random: from a library or album, or all, and
+    /// if `year` is given, only those taken that year.
+    pub fn random(&self, http: &dyn Transport, count: u32, album: Option<&str>, year: Option<u16>) -> Result<Vec<String>> {
         let within = album.map(|a| checked(a).map(|a| format!("&parentId={a}"))).transpose()?.unwrap_or_default();
+        let taken = year.map(|y| format!("&years={y}")).unwrap_or_default();
         let path = format!(
-            "Items?recursive=true&includeItemTypes=Photo&sortBy=Random&limit={}&enableImages=false&enableUserData=false&enableTotalRecordCount=false{within}",
+            "Items?recursive=true&includeItemTypes=Photo&sortBy=Random&limit={}&enableImages=false&enableUserData=false&enableTotalRecordCount=false{within}{taken}",
             count.clamp(1, 200)
         );
         Ok(self.items(http, &path)?.into_iter().map(|i| i.id).collect())
@@ -405,12 +407,14 @@ mod tests {
         let (http, login) = (HttpTransport::new(), s.login());
         let names: Vec<String> = login.albums(&http).unwrap().into_iter().map(|a| a.name).collect();
         assert_eq!(names, ["Family", "Beach"]);
-        assert_eq!(login.random(&http, 50, Some(ID)).unwrap(), ["b1"]);
-        assert!(login.random(&http, 50, Some("x&userId=1")).is_err());
+        assert_eq!(login.random(&http, 50, Some(ID), None).unwrap(), ["b1"]);
+        assert!(login.random(&http, 50, Some("x&userId=1"), None).is_err());
+        assert_eq!(login.random(&http, 50, None, Some(1968)).unwrap(), ["b1"]);
         assert_eq!(login.photo(&http, "b1").unwrap().len(), 4);
         assert!(login.photo(&http, "b2").unwrap_err().message.contains("JPEG"));
         assert!(login.photo(&http, "../System/Info").is_err());
         let seen = s.seen();
+        assert!(seen.iter().any(|r| r.contains("&years=1968")), "{seen:?}");
         assert!(seen.iter().all(|r| r.contains(r#"Token="t0ken""#) && !r.split(" | ").next().unwrap().contains("t0ken")), "{seen:?}");
     }
 
@@ -425,7 +429,7 @@ mod tests {
     fn says_when_the_login_no_longer_works_and_keeps_it_out_of_errors() {
         let s = server(|_| (401, vec![]));
         let http = HttpTransport::new();
-        assert_eq!(s.login().random(&http, 1, None).unwrap_err().code, Some(401));
+        assert_eq!(s.login().random(&http, 1, None, None).unwrap_err().code, Some(401));
         assert!(start(&http, &s.url, "TV").err().unwrap().message.contains("Quick Connect"));
         let gone = Login { url: "http://127.0.0.1:1".into(), ..s.login() };
         assert!(!gone.albums(&http).unwrap_err().message.contains("t0ken"));
@@ -434,6 +438,6 @@ mod tests {
     #[test]
     fn a_huge_answer_is_cut_off() {
         let s = server(|_| (200, vec![b' '; JSON_LIMIT as usize + 1]));
-        assert!(s.login().random(&HttpTransport::new(), 1, None).is_err());
+        assert!(s.login().random(&HttpTransport::new(), 1, None, None).is_err());
     }
 }

@@ -73,6 +73,11 @@ enum class PhotoPlace(val title: String) {
     Covers("Album covers"), Device("Photos on this TV"), Jellyfin("Jellyfin server"), Immich("Immich server"),
 }
 
+/** Which photos go with the song that's playing. */
+enum class PhotoMatch(val title: String) {
+    Off("Off"), Words("Title and lyrics"), Year("The song's year"),
+}
+
 /** The app's own settings. Compose redraws what reads them when they change. */
 class Settings(context: Context, private val vault: Vault = KeystoreVault()) {
     private val prefs: SharedPreferences = context.getSharedPreferences("veyra", Context.MODE_PRIVATE)
@@ -106,6 +111,7 @@ class Settings(context: Context, private val vault: Vault = KeystoreVault()) {
     var secondsPerPhoto by number("show.seconds", 10)
     var showsLyrics by flag("show.lyrics", true)
     var photoPlace by choice("show.place", PhotoPlace.Covers)
+    var photoMatch by choice("show.match", PhotoMatch.Off)
 
     var immichUrl by mutableStateOf(prefs.getString("immich.url", "")!!)
         private set

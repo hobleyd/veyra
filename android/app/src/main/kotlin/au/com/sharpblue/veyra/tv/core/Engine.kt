@@ -123,8 +123,8 @@ class MusicService(dataDir: File, private val io: CoroutineDispatcher = Dispatch
     /** The login once the code is approved, or null. Never an administrator's. */
     suspend fun jellyfinCheck(code: JellyfinCode): JsonObject? = call<JsonElement>("jellyfin_check", "waiting" to code.waiting, "allowAdmin" to false) as? JsonObject
     suspend fun jellyfinAlbums(login: JsonObject): List<JellyfinAlbum> = call("jellyfin_albums", "login" to login)
-    suspend fun jellyfinRandom(login: JsonObject, album: String?, count: Int = 50): List<String> =
-        call("jellyfin_random", "login" to login, "album" to album, "count" to count)
+    suspend fun jellyfinRandom(login: JsonObject, album: String?, count: Int = 50, year: Int? = null): List<String> =
+        call("jellyfin_random", "login" to login, "album" to album, "count" to count, "year" to year)
     suspend fun jellyfinPhoto(login: JsonObject, id: String): ByteArray =
         Base64.decode(call<String>("jellyfin_photo", "login" to login, "id" to id), Base64.DEFAULT)
     suspend fun jellyfinSignOut(login: JsonObject) = run("jellyfin_sign_out", "login" to login)

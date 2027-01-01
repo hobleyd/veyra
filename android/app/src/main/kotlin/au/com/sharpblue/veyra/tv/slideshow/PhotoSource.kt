@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import android.util.Size
 import au.com.sharpblue.veyra.tv.core.EngineException
 import au.com.sharpblue.veyra.tv.core.MusicService
+import au.com.sharpblue.veyra.tv.core.PhotoMatch
 import au.com.sharpblue.veyra.tv.core.PhotoPlace
 import au.com.sharpblue.veyra.tv.core.Settings
 import au.com.sharpblue.veyra.tv.core.Song
@@ -18,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -30,6 +32,8 @@ import java.util.concurrent.TimeUnit
 
 @Serializable data class ImmichAlbum(val id: String, val albumName: String, val assetCount: Int = 0)
 @Serializable private data class ImmichAsset(val id: String)
+@Serializable private data class ImmichFound(val assets: ImmichAssets)
+@Serializable private data class ImmichAssets(val items: List<ImmichAsset>)
 
 /**
  * Random photos from an Immich server (immich.app), by its public API. The
@@ -58,9 +62,21 @@ class Immich(private val url: String, private val key: String) {
         json.decodeFromString<List<ImmichAlbum>>(String(ask("albums"))).sortedBy { it.albumName.lowercase() }
     }
 
-    suspend fun random(count: Int, album: String?): List<String> = withContext(Dispatchers.IO) {
-        val albums = if (album == null) "" else ""","albumIds":["$album"]"""
-        json.decodeFromString<List<ImmichAsset>>(String(ask("search/random", """{"type":"IMAGE","size":$count$albums}"""))).map { it.id }
+    private fun filters(album: String?, year: Int? = null) = buildString {
+        append(""""type":"IMAGE"""")
+        if (album != null) append(""","albumIds":[${JsonPrimitive(album)}]""")
+        if (year != null) append(""","takenAfter":"$year-01-01T00:00:00.000Z","takenBefore":"${year + 1}-01-01T00:00:00.000Z"""")
+    }
+
+    /** Photos at random, all taken in [year] if it's given. */
+    suspend fun random(count: Int, album: String?, year: Int? = null): List<String> = withContext(Dispatchers.IO) {
+        json.decodeFromString<List<ImmichAsset>>(String(ask("search/random", """{${filters(album, year)},"size":$count}"""))).map { it.id }
+    }
+
+    /** The photos that look most like [query] describes, best first, by Immich's smart search. */
+    suspend fun search(query: String, count: Int, album: String?): List<String> = withContext(Dispatchers.IO) {
+        val body = """{${filters(album)},"query":${JsonPrimitive(query)},"size":$count}"""
+        json.decodeFromString<ImmichFound>(String(ask("search/smart", body))).assets.items.map { it.id }
     }
 
     /** About 1440 pixels, and the right way up. */
@@ -74,15 +90,35 @@ class Immich(private val url: String, private val key: String) {
 }
 
 /** Pictures for the slideshow, from wherever the settings say. */
-class PhotoSource(private val context: Context, private val settings: Settings, private val music: MusicService, private val songs: () -> List<Song>) {
+class PhotoSource(
+    private val context: Context,
+    private val settings: Settings,
+    private val music: MusicService,
+    private val playing: () -> Song?,
+    private val songs: () -> List<Song>,
+    private val lyricsOf: suspend (Song) -> List<String> = { song -> music.lyrics(song).lines.map { it.text } },
+) {
     private var deck = ArrayDeque<String>()
     private var deckIs: Any? = null
     private var lastCover: String? = null
+    // Shown lately, so that a song's best matches don't come round again and again.
+    private val shown = LinkedHashSet<String>()
+
+    /** What the photos are to go with: the song's year, or its words; null for any photos. */
+    private val matching: Song?
+        get() = playing().takeIf {
+            when (settings.photoMatch) {
+                PhotoMatch.Off -> false
+                PhotoMatch.Year -> it?.year != null
+                PhotoMatch.Words -> settings.photoPlace == PhotoPlace.Immich
+            }
+        }
 
     /** The next picture as a file's bytes, or an album cover if there are none. */
     suspend fun next(): ByteArray? {
         val place = settings.photoPlace
-        val from = listOf(place, settings.immichUrl, settings.immichKey, settings.immichAlbum, settings.jellyfin, settings.jellyfinAlbum)
+        val from = listOf(place, settings.immichUrl, settings.immichKey, settings.immichAlbum, settings.jellyfin, settings.jellyfinAlbum,
+                          settings.photoMatch, matching?.id)
         if (from != deckIs) { deck.clear(); deckIs = from }
         repeat(5) {
             val picture = runCatching {
@@ -98,18 +134,66 @@ class PhotoSource(private val context: Context, private val settings: Settings, 
         return cover()
     }
 
+    /** The next id from the deck, filling it with [deal] when it's empty. */
+    private suspend fun dealt(deal: suspend () -> List<String>): String? {
+        if (deck.isEmpty()) deck.addAll(deal())
+        val id = deck.removeFirstOrNull() ?: return null
+        shown.remove(id)
+        shown.add(id)
+        while (shown.size > SHOWN_KEPT) shown.remove(shown.first())
+        return id
+    }
+
     private suspend fun immich(): ByteArray? {
         if (settings.immichUrl.isEmpty()) return null
         val immich = Immich(settings.immichUrl, settings.immichKey)
-        if (deck.isEmpty()) deck.addAll(immich.random(50, settings.immichAlbum))
-        return deck.removeFirstOrNull()?.let { immich.picture(it) }
+        val album = settings.immichAlbum
+        val song = matching
+        val id = dealt {
+            when {
+                song == null -> immich.random(50, album)
+                settings.photoMatch == PhotoMatch.Year -> immich.random(50, album, song.year).ifEmpty { immich.random(50, album) }
+                else -> mixed(matches(immich, song, album), immich.random(50, album))
+            }
+        }
+        return id?.let { immich.picture(it) }
+    }
+
+    /**
+     * The photos most like the song's title, then those most like each thing
+     * its lyrics mention, leaving out any shown lately. Only the first few of
+     * each: the search always answers, however poor its best guesses.
+     */
+    private suspend fun matches(immich: Immich, song: Song, album: String?): List<String> {
+        val lyrics = runCatching { lyricsOf(song) }.getOrDefault(emptyList())
+        val searches = listOfNotNull(SongWords.title(song.title)?.let { it to TITLE_MATCHES }) +
+            SongWords.picturable(lyrics).map { it to WORD_MATCHES }
+        val found = LinkedHashSet<String>()
+        for ((query, count) in searches) {
+            runCatching { immich.search(query, count * 2, album) }.getOrNull()
+                ?.filter { it !in shown && it !in found }?.take(count)?.let(found::addAll)
+        }
+        return found.toList()
+    }
+
+    /** Matches taking turns with others, so a poor match isn't all there is. */
+    private fun mixed(matches: List<String>, others: List<String>): List<String> {
+        val rest = others.filter { it !in matches }.iterator()
+        return buildList {
+            for (id in matches) { add(id); if (rest.hasNext()) add(rest.next()) }
+            rest.forEach(::add)
+        }
     }
 
     private suspend fun jellyfin(): ByteArray? {
         val login = settings.jellyfin ?: return null
+        val year = matching?.year?.takeIf { settings.photoMatch == PhotoMatch.Year }
         try {
-            if (deck.isEmpty()) deck.addAll(music.jellyfinRandom(login, settings.jellyfinAlbum))
-            return deck.removeFirstOrNull()?.let { music.jellyfinPhoto(login, it) }
+            val id = dealt {
+                year?.let { music.jellyfinRandom(login, settings.jellyfinAlbum, year = it) }.orEmpty()
+                    .ifEmpty { music.jellyfinRandom(login, settings.jellyfinAlbum) }
+            }
+            return id?.let { music.jellyfinPhoto(login, it) }
         } catch (e: EngineException) {
             // Taken back on the server, so there's no sense in keeping it.
             if (e.code == 401 && settings.jellyfin == login) settings.saveJellyfin(null)
@@ -120,14 +204,21 @@ class PhotoSource(private val context: Context, private val settings: Settings, 
     private suspend fun device(): ByteArray? = withContext(Dispatchers.IO) {
         if (!allowed(context)) return@withContext null
         val all = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        if (deck.isEmpty()) {
-            context.contentResolver.query(all, arrayOf(MediaStore.Images.Media._ID), null, null, null)?.use { c ->
-                val ids = ArrayList<String>()
-                while (c.moveToNext()) ids += c.getLong(0).toString()
-                deck.addAll(ids.shuffled())
+        val year = matching?.year?.takeIf { settings.photoMatch == PhotoMatch.Year }
+        fun ids(taken: Int?): List<String> {
+            val (where, args) = if (taken == null) null to null else {
+                val start = java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC")).apply { clear(); set(taken, 0, 1) }.timeInMillis
+                val end = java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC")).apply { clear(); set(taken + 1, 0, 1) }.timeInMillis
+                "${MediaStore.Images.Media.DATE_TAKEN} >= ? AND ${MediaStore.Images.Media.DATE_TAKEN} < ?" to arrayOf("$start", "$end")
             }
+            val found = ArrayList<String>()
+            context.contentResolver.query(all, arrayOf(MediaStore.Images.Media._ID), where, args, null)?.use { c ->
+                while (c.moveToNext()) found += c.getLong(0).toString()
+            }
+            return found.shuffled()
         }
-        val uri = ContentUris.withAppendedId(all, (deck.removeFirstOrNull() ?: return@withContext null).toLong())
+        val id = dealt { year?.let(::ids).orEmpty().ifEmpty { ids(null) } } ?: return@withContext null
+        val uri = ContentUris.withAppendedId(all, id.toLong())
         val picture = if (Build.VERSION.SDK_INT >= 29) {
             context.contentResolver.loadThumbnail(uri, Size(1280, 1280), null)
         } else {
@@ -153,6 +244,9 @@ class PhotoSource(private val context: Context, private val settings: Settings, 
     }
 
     companion object {
+        private const val SHOWN_KEPT = 300
+        private const val TITLE_MATCHES = 5
+        private const val WORD_MATCHES = 3
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
         fun allowed(context: Context) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     }

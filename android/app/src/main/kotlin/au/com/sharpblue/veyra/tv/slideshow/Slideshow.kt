@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.util.Base64
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -13,6 +14,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.webkit.WebViewAssetLoader
 import au.com.sharpblue.veyra.tv.Graph
+import au.com.sharpblue.veyra.tv.core.PhotoMatch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,11 +43,14 @@ class Slideshow(context: Context, private val graph: Graph) : WebView(context) {
     private val photos = ConcurrentHashMap<String, ByteArray>()
     private val player = graph.player
     private val settings = graph.settings
-    private val source = PhotoSource(context, settings, graph.music) { player.queue.items }
+    private val source = PhotoSource(context, settings, graph.music, playing = { player.current }, songs = { player.queue.items })
     private var photoCount = 0
     private var sending = false
 
     init {
+        // Without this it's WRAP_CONTENT, and the page, being all height: 100%,
+        // gets a viewport with no height: the lyrics were centred on the top edge.
+        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         setBackgroundColor(Color.BLACK)
         isFocusable = false
         getSettings().javaScriptEnabled = true
@@ -93,7 +98,11 @@ class Slideshow(context: Context, private val graph: Graph) : WebView(context) {
         }
         scope.launch {
             var first = true
-            snapshotFlow { listOf(settings.photoPlace, settings.immichUrl, settings.immichAlbum, settings.jellyfin, settings.jellyfinAlbum) }.collect {
+            // (And each new song, when the photos are to go with it.)
+            snapshotFlow {
+                listOf(settings.photoPlace, settings.immichUrl, settings.immichAlbum, settings.jellyfin, settings.jellyfinAlbum, settings.photoMatch,
+                       player.current?.id.takeIf { settings.photoMatch != PhotoMatch.Off })
+            }.distinctUntilChanged().collect {
                 if (!first) tell("clearPhotos")
                 first = false
             }

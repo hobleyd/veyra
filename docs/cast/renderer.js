@@ -1,5 +1,7 @@
 // Draws the effects with WebGL 2, as VisualizerRenderer.swift does with Metal:
 // to an offscreen texture that the next frame reads back, then to the screen.
+// Where there's only WebGL 1 (TVs with OpenGL ES 2 graphics, such as the
+// Mali-400s), the same shaders are rewritten for it as they're compiled.
 "use strict";
 
 const VEYRA_VERTEX = `#version 300 es
@@ -20,10 +22,42 @@ void main() {
     result = vec4(textureLod(picture, uv, 0.0).rgb * (1.0 - 0.45 * smoothstep(0.35, 0.75, edge)), 1.0);
 }`;
 
+// GLSL ES 3.00 to 1.00, for what these shaders use.
+function veyraShaderForWebGL1(source, vertex) {
+  if (vertex) {
+    return `attribute vec2 corner;
+uniform float flip;
+varying vec2 uv;
+void main() {
+    uv = corner;
+    gl_Position = vec4(corner.x * 2.0 - 1.0, (corner.y * 2.0 - 1.0) * flip, 0.0, 1.0);
+}`;
+  }
+  return source
+    .replace("#version 300 es\n", "")
+    // Many ES 2 GPUs have no highp in fragment shaders.
+    .replace(/precision highp float;/, "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif")
+    .replace(/precision highp int;\n?/, "")
+    .replace(/\bin vec2 uv;/, "varying vec2 uv;")
+    .replace(/out vec4 result;\n?/, "")
+    .replace(/\bresult = /g, "gl_FragColor = ")
+    // Photos' sides needn't be powers of two, which WebGL 1 can't repeat, so they're mirrored here.
+    .replace(/textureLod\(photo, uv, 0\.0\)/g, "texture2D(photo, 1.0 - abs(mod(uv, 2.0) - 1.0))")
+    .replace(/textureLod\((\w+), ([^;]+?), 0\.0\)/g, "texture2D($1, $2)")
+    // Loops need a constant bound: Sliding Squares makes at most 6 moves.
+    .replace(/for \(int i = int\(ceil\((\w+)\)\) - 1; i >= 0; i--\) \{/g,
+      "for (int k = 0; k < 8; k++) {\n        int i = 7 - k;\n        if (float(i) >= ceil($1)) continue;")
+    .replace(/\((\w+) % 2\) == 0/g, "mod(float($1), 2.0) < 0.5")
+    .replace(/\bround\(([^;]*?\))\);/g, "floor($1 + 0.5);");
+}
+
 class Renderer {
   constructor(canvas) {
-    const gl = canvas.getContext("webgl2", { alpha: false, antialias: false });
-    if (!gl) throw new Error("no WebGL 2");
+    const options = { alpha: false, antialias: false };
+    let gl = canvas.getContext("webgl2", options);
+    this.webgl1 = !gl;
+    if (!gl) gl = canvas.getContext("webgl", options);
+    if (!gl) throw new Error("no WebGL");
     this.gl = gl;
     this.canvas = canvas;
     this.effects = this.program(VEYRA_EFFECTS, ["photoA", "photoB", "lastFrame"]);
@@ -31,7 +65,18 @@ class Renderer {
     this.places = VEYRA_UNIFORMS.map((name) => [name, gl.getUniformLocation(this.effects, "u." + name)]);
     this.frame = 0;
     this.offscreen = [];
-    gl.bindVertexArray(gl.createVertexArray());
+    if (this.webgl1) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      // The one triangle that covers the screen, as gl_VertexID makes it in WebGL 2.
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 2, 0, 0, 2]), gl.STATIC_DRAW);
+      for (const program of [this.effects, this.screen]) {
+        const corner = gl.getAttribLocation(program, "corner");
+        gl.enableVertexAttribArray(corner);
+        gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+      }
+    } else {
+      gl.bindVertexArray(gl.createVertexArray());
+    }
   }
 
   program(fragment, samplers) {
@@ -39,11 +84,12 @@ class Renderer {
     const program = gl.createProgram();
     for (const [type, source] of [[gl.VERTEX_SHADER, VEYRA_VERTEX], [gl.FRAGMENT_SHADER, fragment]]) {
       const shader = gl.createShader(type);
-      gl.shaderSource(shader, source);
+      gl.shaderSource(shader, this.webgl1 ? veyraShaderForWebGL1(source, type === gl.VERTEX_SHADER) : source);
       gl.compileShader(shader);
       if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
       gl.attachShader(program, shader);
     }
+    if (this.webgl1) gl.bindAttribLocation(program, 0, "corner");
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
     gl.useProgram(program);
@@ -66,7 +112,7 @@ class Renderer {
   // A photo (an <img>), or black for nothing.
   picture(image) {
     const gl = this.gl;
-    const texture = this.texture(gl.MIRRORED_REPEAT);
+    const texture = this.texture(this.webgl1 ? gl.CLAMP_TO_EDGE : gl.MIRRORED_REPEAT);
     if (image) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
     } else {
@@ -85,7 +131,7 @@ class Renderer {
     for (const old of this.offscreen) { gl.deleteTexture(old.texture); gl.deleteFramebuffer(old.buffer); }
     this.offscreen = [0, 1].map(() => {
       const texture = this.texture(gl.CLAMP_TO_EDGE);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texImage2D(gl.TEXTURE_2D, 0, this.webgl1 ? gl.RGBA : gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       const buffer = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);

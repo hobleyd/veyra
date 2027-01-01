@@ -17,7 +17,7 @@ pub(super) fn handle(core: &Core, method: &str, args: &Value) -> Option<Result<V
         "jellyfin_albums" => login().and_then(|l| Ok(serde_json::to_value(l.albums(http)?)?)),
         "jellyfin_random" => login().and_then(|l| {
             let album: Option<String> = opt(args, "album");
-            Ok(json!(l.random(http, opt(args, "count").unwrap_or(50), album.as_deref())?))
+            Ok(json!(l.random(http, opt(args, "count").unwrap_or(50), album.as_deref(), opt(args, "year"))?))
         }),
         "jellyfin_photo" => login().and_then(|l| Ok(json!(STANDARD.encode(l.photo(http, &arg::<String>(args, "id")?)?)))),
         "jellyfin_sign_out" => login().and_then(|l| l.sign_out(http).map(|_| json!(null))),

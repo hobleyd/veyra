@@ -1,6 +1,14 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Veyra</title><link rel="stylesheet" href="stage.css"></head>
+<head><meta charset="utf-8"><title>Veyra</title><link rel="stylesheet" href="stage.css">
+<style>
+/* On the TV the lyrics sit along the bottom, smaller, and the song's name moves to the top to keep out of their way. */
+#lyric { justify-content: flex-end; padding-bottom: 7vh; }
+#line { font-size: 3.24vw; }
+#generated { font-size: 1.1vw; }
+#song { bottom: auto; top: 5vh; }
+</style>
+</head>
 <body>
 <canvas id="show"></canvas>
 <div id="lyric"><div id="line"></div><div id="generated" hidden>Auto-generated</div></div>

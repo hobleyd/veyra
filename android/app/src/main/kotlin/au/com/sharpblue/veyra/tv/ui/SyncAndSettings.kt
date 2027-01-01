@@ -39,6 +39,7 @@ import au.com.sharpblue.veyra.tv.core.EngineException
 import au.com.sharpblue.veyra.tv.core.Format
 import au.com.sharpblue.veyra.tv.core.JellyfinAlbum
 import au.com.sharpblue.veyra.tv.core.JellyfinCode
+import au.com.sharpblue.veyra.tv.core.PhotoMatch
 import au.com.sharpblue.veyra.tv.core.PhotoPlace
 import au.com.sharpblue.veyra.tv.core.Settings
 import au.com.sharpblue.veyra.tv.core.Storage
@@ -193,6 +194,18 @@ fun SlideshowSettingsScreen() {
             if (settings.photoPlace == PhotoPlace.Device && !allowed) item { Note("Veyra isn't allowed to see this TV's photos, so album covers show instead. Allow it in the TV's own Settings → Apps → Veyra.") }
             if (settings.photoPlace == PhotoPlace.Jellyfin) item { Jellyfin(settings) }
             if (settings.photoPlace == PhotoPlace.Immich) immich(settings)
+            if (settings.photoPlace != PhotoPlace.Covers) {
+                item { ChoiceLine("match", "Match the song", settings.photoMatch, PhotoMatch.entries, { it.title }) { settings.photoMatch = it } }
+                item {
+                    Note(when (settings.photoMatch) {
+                        PhotoMatch.Off -> "Photos come at random."
+                        PhotoMatch.Words -> if (settings.photoPlace == PhotoPlace.Immich)
+                            "Immich's smart search finds photos like the song's title and the things its lyrics mention, such as the sea or a church. They take turns with random ones."
+                        else "Only Immich can search photos by what's in them, so these come at random. Choose Immich server above, or The song's year."
+                        PhotoMatch.Year -> "Photos taken the year the song came out, or random ones if there are none from then."
+                    })
+                }
+            }
             item { ChoiceLine("seconds", "Change picture", settings.secondsPerPhoto, Settings.photoLengths, { "Every $it seconds" }) { settings.secondsPerPhoto = it } }
             item { SectionTitle("Effects") }
             item { ChoiceLine("effect", "Effect", settings.effect, Effect.entries, { it.title }) { settings.effect = it } }

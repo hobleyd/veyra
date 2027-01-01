@@ -3,6 +3,7 @@ package au.com.sharpblue.veyra.tv
 import androidx.test.core.app.ApplicationProvider
 import au.com.sharpblue.veyra.tv.core.EngineException
 import au.com.sharpblue.veyra.tv.core.MusicService
+import au.com.sharpblue.veyra.tv.core.PhotoMatch
 import au.com.sharpblue.veyra.tv.core.PhotoPlace
 import au.com.sharpblue.veyra.tv.core.Settings
 import au.com.sharpblue.veyra.tv.core.Song
@@ -45,19 +46,49 @@ class PhotoSourceTest {
                     path == "/cover" -> MockResponse().setBody("cover")
                     request.getHeader("x-api-key") != "key" -> MockResponse().setResponseCode(401)
                     path == "/api/albums" -> MockResponse().setBody("""[{"id":"b","albumName":"Zoo","assetCount":2},{"id":"a","albumName":"Beach"}]""")
+                    path == "/api/search/random" && "takenAfter" in asked.last() -> MockResponse().setBody("""[{"id":"y1"}]""")
                     path == "/api/search/random" -> MockResponse().setBody("""[{"id":"p1"},{"id":"p2"}]""")
+                    path == "/api/search/smart" -> {
+                        val query = Regex(""""query":"([^"]*)"""").find(asked.last())!!.groupValues[1].replace(' ', '_')
+                        MockResponse().setBody("""{"albums":{"items":[]},"assets":{"items":[{"id":"$query-a"},{"id":"$query-b"},{"id":"p1"}]}}""")
+                    }
                     path.startsWith("/api/assets/") -> MockResponse().setBody("picture " + path.substringAfter("assets/").substringBefore("/"))
                     else -> MockResponse().setResponseCode(404)
                 }
             }
         }
         server.start()
+        song = Json.decodeFromString<Song>("""{"id":"s","title":"s","coverUrl":"$url/cover"}""")
     }
 
     @After fun stop() = server.shutdown()
 
-    private fun source() = Json.decodeFromString<Song>("""{"id":"s","title":"s","coverUrl":"$url/cover"}""").let { song ->
-        PhotoSource(ApplicationProvider.getApplicationContext(), settings, music) { listOf(song) }
+    private lateinit var song: Song
+
+    private fun source() = PhotoSource(ApplicationProvider.getApplicationContext(), settings, music,
+        playing = { song }, songs = { listOf(song) }, lyricsOf = { listOf("A boat on the river", "Rivers and boats and a red car") })
+
+    @Test fun matchesTheSongsTitleAndLyrics() = runBlocking {
+        settings.photoPlace = PhotoPlace.Immich
+        settings.saveImmich(url, "key")
+        settings.photoMatch = PhotoMatch.Words
+        song = song.copy(title = "Harbour Lights (2011 Remaster)")
+        val photos = source()
+        val shown = List(8) { String(photos.next()!!).removePrefix("picture ") }
+        // Matches take turns with random ones, and none comes twice.
+        assertEquals(listOf("Harbour_Lights-a", "p2", "Harbour_Lights-b", "p1", "boat-a", "boat-b", "river-a", "river-b"), shown)
+        assertTrue(asked.toString(), asked.none { "Remaster" in it })
+    }
+
+    @Test fun matchesTheSongsYearOrElseAnything() = runBlocking {
+        settings.photoPlace = PhotoPlace.Immich
+        settings.saveImmich(url, "key")
+        settings.photoMatch = PhotoMatch.Year
+        song = song.copy(year = 1968)
+        assertEquals("picture y1", String(source().next()!!))
+        assertTrue(asked.toString(), asked.any { "\"takenAfter\":\"1968-01-01" in it && "\"takenBefore\":\"1969-01-01" in it })
+        song = song.copy(year = null)
+        assertEquals("picture p1", String(source().next()!!))
     }
 
     @Test fun showsPhotosFromTheAlbumPicked() = runBlocking {
