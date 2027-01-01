@@ -12,6 +12,8 @@ crate-type = ["staticlib", "rlib"]
 # Leaves out Apple's decoders, so the decoding path Linux CI uses can be
 # built and tested on a Mac too: `cargo test --features portable-only`.
 portable-only = []
+# The formats the Android TV app plays (see sync.rs).
+android = []
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

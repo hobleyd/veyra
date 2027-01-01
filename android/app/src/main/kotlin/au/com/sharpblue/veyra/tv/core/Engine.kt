@@ -1,0 +1,117 @@
+package au.com.sharpblue.veyra.tv.core
+
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
+
+/** The Rust engine (android/engine), which the iPhone app shares. */
+internal object NativeEngine {
+    init { System.loadLibrary("veyra_android") }
+    @JvmStatic external fun open(dir: String): Long
+    @JvmStatic external fun call(core: Long, method: String, args: String): String
+}
+
+class EngineException(message: String) : Exception(message)
+
+/**
+ * Everything the app asks of the engine, typed (as MusicService.swift is).
+ * The calls block, so they run off the main thread.
+ */
+class MusicService(dataDir: File, private val io: CoroutineDispatcher = Dispatchers.IO) {
+    private val core = NativeEngine.open(dataDir.apply { mkdirs() }.path)
+    val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
+
+    fun callNow(method: String, vararg args: Pair<String, Any?>): JsonElement {
+        val body = JsonObject(args.filter { it.second != null }.associate { (k, v) -> k to element(v) })
+        val answer = json.parseToJsonElement(NativeEngine.call(core, method, body.toString())).jsonObject
+        answer["error"]?.let { throw EngineException(it.jsonObject["message"]?.jsonPrimitive?.content ?: "The engine failed.") }
+        return answer["ok"] ?: JsonNull
+    }
+
+    private fun element(v: Any?): JsonElement = when (v) {
+        null -> JsonNull
+        is JsonElement -> v
+        is Number -> JsonPrimitive(v)
+        is Boolean -> JsonPrimitive(v)
+        is List<*> -> JsonArray(v.map(::element))
+        else -> JsonPrimitive(v.toString())
+    }
+
+    private suspend inline fun <reified T> call(method: String, vararg args: Pair<String, Any?>): T =
+        withContext(io) { json.decodeFromJsonElement<T>(callNow(method, *args)) }
+
+    private suspend fun run(method: String, vararg args: Pair<String, Any?>) {
+        withContext(io) { callNow(method, *args) }
+    }
+
+    // Server and account
+    suspend fun settings(): EngineSettings = call("settings")
+    suspend fun ping(): Ping = call("ping")
+    suspend fun setMaxBitrate(kbps: Int) = run("set_max_bitrate", "maxBitrate" to kbps)
+    suspend fun setLevelling(on: Boolean) = run("set_levelling", "on" to on)
+
+    // Browsing the server
+    suspend fun artists(): List<Artist> = call("artists")
+    suspend fun artist(id: String): ArtistDetail = call("artist", "id" to id)
+    suspend fun album(id: String): AlbumDetail = call("album", "id" to id)
+    suspend fun albumList(type: AlbumListType, genre: String?, offset: Int, size: Int): List<Album> = call(
+        "album_list", "type" to if (genre != null) "byGenre" else json.encodeToJsonElement(type),
+        "genre" to genre, "offset" to offset, "size" to size,
+    )
+    suspend fun playlists(): List<Playlist> = call("playlists")
+    suspend fun playlist(id: String): PlaylistDetail = call("playlist", "id" to id)
+    suspend fun genres(): List<Genre> = call("genres")
+    suspend fun search(query: String): SearchResults = call("search", "query" to query)
+
+    // Smart lists
+    suspend fun smartLists(): List<SmartList> = call("smart_lists")
+    suspend fun smartPreview(rule: SmartRule): SmartPreview = call("smart_preview", "rule" to json.encodeToJsonElement(rule))
+    suspend fun saveSmartList(id: Int?, name: String, rule: SmartRule): Int =
+        call("smart_save", "id" to id, "name" to name, "rule" to json.encodeToJsonElement(rule))
+    suspend fun deleteSmartList(id: Int) = run("smart_delete", "id" to id)
+
+    // What syncs
+    suspend fun syncItems(kind: String? = null): List<SyncItem> = call("sync_items", "kind" to kind)
+    suspend fun addSyncItem(kind: String, ref: String, name: String, subtitle: String?, coverArt: String?): Int =
+        call("sync_add", "kind" to kind, "ref" to ref, "name" to name, "subtitle" to subtitle, "coverArt" to coverArt)
+    suspend fun removeSyncItem(id: Int) = run("sync_remove", "id" to id)
+    suspend fun startSync() = run("sync_start")
+    suspend fun cancelSync() = run("sync_cancel")
+    suspend fun syncStatus(): SyncStatus = call("sync_status")
+
+    // What's on the TV
+    suspend fun libraryItems(kind: String): List<SyncItem> = call("lib_items", "kind" to kind)
+    suspend fun libraryItemSongs(id: Int): List<Song> = call("lib_item_songs", "id" to id)
+    suspend fun libraryAlbums(artistId: String? = null): List<Album> = call("lib_albums", "artistId" to artistId)
+    suspend fun libraryAlbumSongs(id: String): List<Song> = call("lib_album_songs", "id" to id)
+    suspend fun libraryArtists(): List<Artist> = call("lib_artists")
+    suspend fun libraryArtistSongs(id: String): List<Song> = call("lib_artist_songs", "id" to id)
+    suspend fun librarySongs(): List<Song> = call("lib_songs")
+    suspend fun storage(): Storage = call("storage")
+    suspend fun removeAllDownloads() = run("remove_all_downloads")
+    suspend fun damagedSongs(): List<DamagedSong> = call("damaged_songs")
+
+    // Playback
+    suspend fun scrobble(songId: String, timeMs: Long) = run("scrobble", "id" to songId, "time" to timeMs)
+    suspend fun cycleOrder(collection: String, songIds: List<String>, start: String?): CycleOrder =
+        call("cycle_order", "collection" to collection, "songIds" to songIds, "start" to start)
+    suspend fun cyclePlayed(collection: String, songId: String) = run("cycle_played", "collection" to collection, "id" to songId)
+    suspend fun songAnalysis(id: String): SongAnalysis? = call("song_analysis", "id" to id)
+    /** Null if it isn't downloaded. Decodes the file, so it takes a moment. */
+    suspend fun songBands(id: String): SongBands? = call("song_bands", "id" to id)
+    /** Saved ones, or looked up (which fails when offline). */
+    suspend fun lyrics(song: Song): SongLyrics = call(
+        "lyrics", "id" to song.id, "title" to song.title, "artist" to song.artist, "album" to song.album, "duration" to song.duration,
+    )
+}

@@ -36,7 +36,18 @@ struct Fetched {
     content_type: Option<String>,
 }
 
+/// What the phone plays as it is; the server converts the rest.
+#[cfg(not(feature = "android"))]
 const PLAYABLE: &[&str] = &["mp3", "m4a", "m4b", "mp4", "aac", "alac", "flac", "wav", "aif", "aiff", "caf"];
+/// What the Android TV app plays as it is: no Apple formats, but Ogg and Opus.
+#[cfg(feature = "android")]
+const PLAYABLE: &[&str] = &["mp3", "m4a", "m4b", "mp4", "aac", "flac", "wav", "ogg", "oga", "opus"];
+
+/// Android has no Apple Lossless decoder, and the format shares .m4a with
+/// AAC. AAC isn't made above about 400 kbps.
+fn is_unplayable_lossless(song: &Song, suffix: &str) -> bool {
+    cfg!(feature = "android") && matches!(suffix, "m4a" | "mp4") && song.bit_rate.unwrap_or(0) > 400
+}
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -95,7 +106,7 @@ pub fn extension(content_type: Option<&str>, requested: Option<&str>, suffix: Op
 /// (format, max bitrate) to ask the server for.
 pub fn stream_request(song: &Song, max_bitrate: u32) -> (Option<&'static str>, u32) {
     let suffix = song.suffix.as_deref().unwrap_or("").to_ascii_lowercase();
-    if !suffix.is_empty() && !PLAYABLE.contains(&suffix.as_str()) {
+    if !suffix.is_empty() && (!PLAYABLE.contains(&suffix.as_str()) || is_unplayable_lossless(song, &suffix)) {
         return (Some("mp3"), if max_bitrate > 0 { max_bitrate } else { 320 });
     }
     if max_bitrate > 0 {

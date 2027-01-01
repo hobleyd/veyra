@@ -1,0 +1,5 @@
+<resources>
+    <style name="Veyra" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0E0B14</item>
+    </style>
+</resources>

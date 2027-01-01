@@ -1,7 +1,7 @@
 # Veyra
 
 An iPhone music player for your own AirSonic server, with the music synced to the phone so it
-plays anywhere, including in the car through CarPlay.
+plays anywhere, including in the car through CarPlay. There's an Android TV version too.
 
 - **Sync what you choose.** Albums, artists, playlists and smart lists from the server, each with
   one Sync button. Veyra downloads them, keeps them up to date, and deletes songs once nothing you
@@ -35,6 +35,9 @@ plays anywhere, including in the car through CarPlay.
   (Control Centre → Screen Mirroring) and the TV fills with the slideshow and lyrics while the
   phone keeps its controls. A Chromecast plays the music from the cast button in Now Playing, and
   shows the slideshow and lyrics too once Veyra's page is registered (see "Chromecast").
+- **Android TV app.** A whole Veyra for Google TV and Android TV, used with the remote and without
+  the phone: browsing, search, syncing, smart lists, and the slideshow with lyrics (see
+  "Android TV").
 - **Shuffle that doesn't repeat.** Playlists, smart lists, artists and the whole library play in
   random order, and every song plays once before any repeats. When a cycle finishes, the next
   one starts, and never with the song that just played. The engine remembers each cycle, so
@@ -156,6 +159,35 @@ goes round the last 8 photos it was sent. Loudness levelling doesn't apply on a 
 The page's effects are made from `App/Visualizer/Visualizer.metal`: run `tools/cast_shader.py`
 after changing it (CI checks). `docs/cast/logic.js` is the slideshow's timing, and has to be kept
 in step with the Swift by hand; `node --test tools/cast_test.js` tests it.
+
+## Android TV
+
+`android/` is Veyra for TVs and boxes with Google TV or Android TV (8.0 or later), including
+Chromecast with Google TV. Older Chromecasts have no apps, so it can't go on those. Nothing has to
+be registered or paid for; it's installed straight from your computer:
+
+    tools/android-tv.sh <the TV's IP address>
+
+The script says how to allow that on the TV. It installs over the old version and keeps its music.
+Building needs Rust (via rustup), Android Studio, and from its SDK Manager Android 37.2 and an NDK.
+
+It does what the iPhone app does, from the same engine, with these differences:
+
+- **Slideshow pictures** are album covers, the photos on the TV, or your own
+  [Immich](https://immich.app) server's (Settings → Photo Slideshow), since a TV can't see the
+  iPhone's photos.
+- **Lyrics** come from the song's file or LRCLIB only; the TV doesn't transcribe songs.
+- Each has its own library, settings, smart lists and shuffle cycles. Nothing passes between the
+  phone and the TV.
+
+Hold OK on a song for Play Next and Add to Queue. In the slideshow, left and right skip songs and
+OK brings up the controls.
+
+The slideshow is the Chromecast page's (`docs/cast/stage.js`) in a web view with no access to the
+network. The tests use the real screens and the real engine with `tools/mock_airsonic.py`, pressing
+only the remote's buttons, and leave pictures in `android/app/build/screenshots`:
+
+    cd android && ./gradlew :app:testDebugUnitTest
 
 ## Releases
 

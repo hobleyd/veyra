@@ -5,3 +5,9 @@ DerivedData/
 .DS_Store
 probe-data/
 MORNING.md
+
+android/.gradle/
+android/engine/target/
+android/app/src/main/jniLibs/
+android/local.properties
+.kotlin/

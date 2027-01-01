@@ -1,0 +1,19 @@
+[package]
+name = "veyra-android"
+version = "0.1.0"
+edition = "2021"
+description = "The Veyra engine (../../core) as a library the Android TV app loads."
+
+[lib]
+name = "veyra_android"
+crate-type = ["cdylib"]
+
+[dependencies]
+veyra-core = { path = "../../core", features = ["android"] }
+jni = "0.21"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = "debuginfo"
