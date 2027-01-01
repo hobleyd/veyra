@@ -115,20 +115,19 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
     float3 color = float3(0.0f, 0.0f, 0.0f);
 
     if (look == 0) {
-        // Kaleidoscope: the photo itself in the middle, in a flower-shaped
-        // window that swells with the bass, and mirrored round it in wedges.
+        // Kaleidoscope: mirrored wedges that fill the screen and keep
+        // turning. Each is aimed at the middle of the photo, so what's in it
+        // repeats all the way round instead of being lost.
         float wedge = 3.14159265f / 6.0f;
-        float a = atan2(p.y, p.x) + 0.35f * sin(u.phase * 0.35f);
-        float turned = abs(fract(a / (2.0f * wedge)) * 2.0f - 1.0f) * wedge;
-        // Each wedge shows a big upright piece of the photo.
-        float2 folded = rotate(float2(cos(turned), sin(turned)) * r, -1.5707963f + 0.3f * sin(u.phase * 0.22f))
-            + 0.06f * float2(sin(u.phase * 0.31f), cos(u.phase * 0.23f));
+        float a = atan2(p.y, p.x) + u.phase * 0.35f;
+        float turned = abs(fract(a / (2.0f * wedge)) * 2.0f - 1.0f) * wedge - 0.5f * wedge;
+        float2 folded = float2(cos(turned), sin(turned)) * r - float2(0.2f, 0.0f);
+        folded = rotate(folded * (1.7f + 0.15f * sin(u.phase * 0.4f) - 0.35f * amount * u.bass - 0.2f * amount * u.beat), 0.6f * sin(u.phase * 0.25f) - 0.8f);
         float3 plain = samplePhoto(photo, p, aspect, u.viewAspect);
-        float3 mirrored = hueShift(samplePhoto(photo, folded, aspect, u.viewAspect),
-                                   amount * (0.5f * sin(u.phase * 0.4f) + 0.9f * u.treble * r));
-        float window = (0.15f + 0.03f * u.bass) * (1.0f + 0.10f * cos(a * 6.0f));
-        float outside = smoothstep(window - 0.025f, window + 0.025f, r);
-        color = mix(plain, mirrored, outside * smoothstep(0.0f, 0.45f, amount));
+        float3 mirrored = samplePhoto(photo, folded, aspect, u.viewAspect);
+        // Colour runs outwards in waves.
+        mirrored = hueShift(mirrored, amount * (0.9f * sin(r * 9.0f - u.phase * 1.6f) + 0.8f * u.treble));
+        color = mix(plain, mirrored, smoothstep(0.0f, 0.3f, amount));
     } else if (look == 1) {
         // Liquid: the photo is painted on water, and the bass makes waves.
         float depth = amount * (0.018f + 0.05f * u.bass + 0.02f * u.beat);
