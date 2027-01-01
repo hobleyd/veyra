@@ -12,7 +12,10 @@
 # first: that deletes every downloaded song.
 #
 # Signs with automatic development signing, with the CarPlay audio
-# entitlement. VEYRA_ENTITLEMENTS=Veyra builds without CarPlay.
+# entitlement. VEYRA_ENTITLEMENTS=Veyra builds without CarPlay. The team is
+# passed on the command line, not left to project.yml, because Swift package
+# targets (the Google Cast SDK's resource bundles) don't inherit the project's
+# DEVELOPMENT_TEAM and fail to sign without one.
 set -e
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -41,6 +44,12 @@ if [ -z "$udid" ]; then
   exit 1
 fi
 
+team=$(sed -n 's/^ *DEVELOPMENT_TEAM: *//p' project.yml | head -n 1)
+if [ -z "$team" ]; then
+  echo "No DEVELOPMENT_TEAM in project.yml." >&2
+  exit 1
+fi
+
 xcodegen generate --quiet
 xcodebuild build \
   -project Veyra.xcodeproj -scheme Veyra -configuration Release \
@@ -48,6 +57,7 @@ xcodebuild build \
   -derivedDataPath build/device \
   -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
   CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" PROVISIONING_PROFILE_SPECIFIER= \
+  DEVELOPMENT_TEAM="$team" \
   VEYRA_ENTITLEMENTS="${VEYRA_ENTITLEMENTS:-VeyraCarPlay}" \
   -quiet
 
