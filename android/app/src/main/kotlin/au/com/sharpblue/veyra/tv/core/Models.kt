@@ -2,6 +2,7 @@ package au.com.sharpblue.veyra.tv.core
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 // The engine's JSON as Kotlin types: the same as App/Core/Models.swift, which
 // says more. Field names match core/src (camelCase).
@@ -207,3 +208,7 @@ object Collection {
     fun smart(id: Int) = "smart:$id"
     fun artist(id: String) = "artist:$id"
 }
+
+/** A Quick Connect code to show, and what the engine needs to see if it's been approved. */
+@Serializable data class JellyfinCode(val code: String, val waiting: JsonObject)
+@Serializable data class JellyfinAlbum(val id: String, val name: String)

@@ -1,7 +1,8 @@
 import Photos
 import UIKit
 
-/// Random photos from the iPhone's photo library, for the slideshow.
+/// Random photos for the slideshow, from the iPhone's photo library, a
+/// Jellyfin server, or both.
 @MainActor
 final class PhotoSource {
     struct Album: Identifiable {
@@ -9,9 +10,33 @@ final class PhotoSource {
         let name: String
     }
 
+    /// Which photos to show.
+    struct Choice: Equatable {
+        var place: PhotoPlace = .iPhone
+        var albumID: String?
+        var jellyfinAlbum: String?
+        var login: JellyfinLogin?
+
+        /// What the settings say.
+        @MainActor static var current: Choice {
+            let settings = VisualizerSettings.shared
+            return Choice(place: settings.photoPlace, albumID: settings.albumID,
+                          jellyfinAlbum: settings.jellyfinAlbum, login: JellyfinAccount.shared.login)
+        }
+    }
+
+    private let account: JellyfinAccount
+    private var choice = Choice()
+    /// Ids of the next photos from Jellyfin.
+    private var ids: [String] = []
+
     private var assets: PHFetchResult<PHAsset>?
     private var deck = ShuffleDeck(count: 0)
     private var skipsScreenshots = true
+
+    init(account: JellyfinAccount? = nil) {
+        self.account = account ?? .shared
+    }
 
     static var isAllowed: Bool {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -42,9 +67,16 @@ final class PhotoSource {
         return found + own.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    func open(_ choice: Choice) {
+        self.choice = choice
+        ids = []
+        assets = nil
+        if choice.place.includesIPhone { open(albumID: choice.albumID) }
+    }
+
     /// Opens an album, or the whole library for nil (or an album that has
     /// since been deleted).
-    func open(albumID: String?) {
+    private func open(albumID: String?) {
         guard Self.isAllowed else { return }
         let album = albumID.flatMap {
             PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [$0], options: nil).firstObject
@@ -60,6 +92,37 @@ final class PhotoSource {
 
     /// The next photo, or nil if there are none (or none that will load).
     func next() async -> CGImage? {
+        switch choice.place {
+        case .iPhone: return await nextOnIPhone()
+        case .jellyfin: return await nextOnJellyfin()
+        case .both:
+            // Either does for the other when it has none.
+            if Bool.random() {
+                if let photo = await nextOnIPhone() { return photo }
+                return await nextOnJellyfin()
+            }
+            if let photo = await nextOnJellyfin() { return photo }
+            return await nextOnIPhone()
+        }
+    }
+
+    private func nextOnJellyfin() async -> CGImage? {
+        guard let login = choice.login else { return nil }
+        for _ in 0..<3 {
+            do {
+                if ids.isEmpty { ids = try await account.service.jellyfinRandom(login, album: choice.jellyfinAlbum) }
+                guard let id = ids.popLast() else { return nil }
+                let data = try await account.service.jellyfinPhoto(login, id: id)
+                if let image = UIImage(data: data), let upright = await Self.upright(image) { return upright }
+            } catch {
+                account.failed(error, with: login)
+                if account.login != login { choice.login = nil; return nil }
+            }
+        }
+        return nil
+    }
+
+    private func nextOnIPhone() async -> CGImage? {
         guard let assets else { return nil }
         var failures = 0
         for _ in 0..<min(assets.count, 200) {

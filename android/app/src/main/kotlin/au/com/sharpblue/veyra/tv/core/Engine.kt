@@ -1,5 +1,6 @@
 package au.com.sharpblue.veyra.tv.core
 
+import android.util.Base64
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -11,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
@@ -22,7 +24,8 @@ internal object NativeEngine {
     @JvmStatic external fun call(core: Long, method: String, args: String): String
 }
 
-class EngineException(message: String) : Exception(message)
+/** [code] is Subsonic's, or 401 when a Jellyfin login no longer works. */
+class EngineException(message: String, val code: Int? = null) : Exception(message)
 
 /**
  * Everything the app asks of the engine, typed (as MusicService.swift is).
@@ -35,7 +38,7 @@ class MusicService(dataDir: File, private val io: CoroutineDispatcher = Dispatch
     fun callNow(method: String, vararg args: Pair<String, Any?>): JsonElement {
         val body = JsonObject(args.filter { it.second != null }.associate { (k, v) -> k to element(v) })
         val answer = json.parseToJsonElement(NativeEngine.call(core, method, body.toString())).jsonObject
-        answer["error"]?.let { throw EngineException(it.jsonObject["message"]?.jsonPrimitive?.content ?: "The engine failed.") }
+        answer["error"]?.jsonObject?.let { throw EngineException(it["message"]?.jsonPrimitive?.content ?: "The engine failed.", it["code"]?.jsonPrimitive?.intOrNull) }
         return answer["ok"] ?: JsonNull
     }
 
@@ -114,4 +117,15 @@ class MusicService(dataDir: File, private val io: CoroutineDispatcher = Dispatch
     suspend fun lyrics(song: Song): SongLyrics = call(
         "lyrics", "id" to song.id, "title" to song.title, "artist" to song.artist, "album" to song.album, "duration" to song.duration,
     )
+
+    // Photos from Jellyfin. `login` is the engine's own, kept in Settings.
+    suspend fun jellyfinStart(url: String, device: String): JellyfinCode = call("jellyfin_start", "url" to url, "device" to device)
+    /** The login once the code is approved, or null. Never an administrator's. */
+    suspend fun jellyfinCheck(code: JellyfinCode): JsonObject? = call<JsonElement>("jellyfin_check", "waiting" to code.waiting, "allowAdmin" to false) as? JsonObject
+    suspend fun jellyfinAlbums(login: JsonObject): List<JellyfinAlbum> = call("jellyfin_albums", "login" to login)
+    suspend fun jellyfinRandom(login: JsonObject, album: String?, count: Int = 50): List<String> =
+        call("jellyfin_random", "login" to login, "album" to album, "count" to count)
+    suspend fun jellyfinPhoto(login: JsonObject, id: String): ByteArray =
+        Base64.decode(call<String>("jellyfin_photo", "login" to login, "id" to id), Base64.DEFAULT)
+    suspend fun jellyfinSignOut(login: JsonObject) = run("jellyfin_sign_out", "login" to login)
 }

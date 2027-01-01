@@ -22,6 +22,7 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 md-5 = "0.10"
 getrandom = "0.3"
+base64 = "0.23"
 percent-encoding = "2"
 symphonia = { version = "0.6.1", default-features = false, features = ["flac", "mp3", "aac", "isomp4", "alac", "wav", "pcm", "ogg", "vorbis", "id3v2"] }
 ebur128 = "0.1.11"

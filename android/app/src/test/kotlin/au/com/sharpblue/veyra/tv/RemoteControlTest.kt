@@ -327,6 +327,46 @@ class RemoteControlTest {
         waitForFocus("Pause")
     }
 
+    @Test fun signsInToJellyfinWithACode() {
+        val jellyfin = FakeJellyfin()
+        try {
+            connect()
+            openTab("Settings")
+            go(Key.DirectionDown, "Photo Slideshow")
+            press(Key.DirectionCenter)
+            waitForFocus("Open When Music Plays")
+            go(Key.DirectionDown, "Show")
+            press(Key.DirectionCenter)
+            go(Key.DirectionDown, "Jellyfin server")
+            press(Key.DirectionCenter)
+            waitForText("Jellyfin address")
+            go(Key.DirectionDown, "Jellyfin address")
+            press(Key.DirectionCenter)
+            rule.onNode(hasSetTextAction()).performTextReplacement(jellyfin.url)
+            press(Key.DirectionDown)
+            press(Key.DirectionCenter)
+            go(Key.DirectionDown, "Sign In")
+            picture("jellyfin")
+            press(Key.DirectionCenter)
+            waitForText("246810")
+            picture("jellyfinCode")
+            jellyfin.approved = true
+            waitForText("Signed in as Lounge")
+            waitFor("the focus to stay") { rule.onAllNodes(isFocused()).fetchSemanticsNodes().isNotEmpty() }
+            go(Key.DirectionUp, "Album")
+            press(Key.DirectionCenter)
+            go(Key.DirectionDown, "Beach")
+            press(Key.DirectionCenter)
+            waitFor("the album") { graph.settings.jellyfinAlbum == "a1" }
+            picture("jellyfinSignedIn")
+            go(Key.DirectionDown, "Sign Out")
+            press(Key.DirectionCenter)
+            waitForText("Signed out.")
+            assertEquals(null, graph.settings.jellyfin)
+            assertEquals(null, jellyfin.token)
+        } finally { jellyfin.stop() }
+    }
+
     @Test fun makesASmartList() {
         connect()
         openTab("Server")

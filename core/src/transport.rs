@@ -22,10 +22,17 @@ pub trait Transport: Send + Sync {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64),
     ) -> Result<Option<String>>;
+
+    /// A request that carries a login in its `Authorization` header. It never
+    /// follows a redirect, which could take the login somewhere else, and
+    /// answers with the HTTP status whatever it is. Fails on a body of more
+    /// than `limit` bytes. `post` is the JSON to send; `None` makes it a GET.
+    fn signed(&self, url: &str, authorization: &str, post: Option<&str>, limit: u64) -> Result<(u16, Vec<u8>)>;
 }
 
 pub struct HttpTransport {
     agent: ureq::Agent,
+    signed: ureq::Agent,
 }
 
 impl HttpTransport {
@@ -38,7 +45,17 @@ impl HttpTransport {
             .timeout_per_read(Some(Duration::from_secs(60)))
             .user_agent(concat!("Veyra/", env!("CARGO_PKG_VERSION")))
             .build();
-        HttpTransport { agent: config.into() }
+        // Certificates are checked against the list built into the app
+        // (ureq's default), not the device's own, which on a TV may be years
+        // old or have had something added to it.
+        let signed = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_global(Some(Duration::from_secs(45)))
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .user_agent(concat!("Veyra/", env!("CARGO_PKG_VERSION")))
+            .build();
+        HttpTransport { agent: config.into(), signed: signed.into() }
     }
 }
 
@@ -105,5 +122,20 @@ impl Transport for HttpTransport {
         }
         file.sync_all()?;
         Ok(content_type)
+    }
+
+    fn signed(&self, url: &str, authorization: &str, post: Option<&str>, limit: u64) -> Result<(u16, Vec<u8>)> {
+        let mut resp = match post {
+            Some(json) => self
+                .signed
+                .post(url)
+                .header("authorization", authorization)
+                .header("content-type", "application/json")
+                .send(json),
+            None => self.signed.get(url).header("authorization", authorization).call(),
+        }
+        .map_err(http_error)?;
+        let body = resp.body_mut().with_config().limit(limit).read_to_vec().map_err(http_error)?;
+        Ok((resp.status().as_u16(), body))
     }
 }

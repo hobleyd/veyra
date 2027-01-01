@@ -122,6 +122,10 @@ impl Transport for FakeServer {
         progress(body.len() as u64);
         Ok(ct)
     }
+
+    fn signed(&self, url: &str, _: &str, _: Option<&str>, _: u64) -> Result<(u16, Vec<u8>)> {
+        Err(Error::new(format!("no fake reply for {url}")))
+    }
 }
 
 /// `{"subsonic-response":{"status":"ok", <inner>}}`

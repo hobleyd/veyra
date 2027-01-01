@@ -82,7 +82,7 @@ targets:
           NSAllowsArbitraryLoads: true
         NSPhotoLibraryUsageDescription: Veyra shows your photos as a slideshow that moves with the music. They stay on your iPhone, unless you play to your TV.
         NSSpeechRecognitionUsageDescription: Veyra writes down the lyrics of your songs for the slideshow. This happens on your iPhone.
-        NSLocalNetworkUsageDescription: Veyra connects to your AirSonic server on your local network, and plays to Chromecasts.
+        NSLocalNetworkUsageDescription: Veyra connects to your AirSonic and Jellyfin servers on your local network, and plays to Chromecasts.
         # How Chromecasts are found.
         NSBonjourServices: [_googlecast._tcp, _$(VEYRA_CAST_APP_ID)._googlecast._tcp]
         VeyraCastAppID: $(VEYRA_CAST_APP_ID)

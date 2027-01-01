@@ -23,7 +23,7 @@ final class CastShow {
     private var songWork: Task<Void, Never>?
     private var photoWork: Task<Void, Never>?
     private var settingsChanges: AnyCancellable?
-    private var albumID: String?
+    private var showing = PhotoSource.Choice()
     private var showedLyrics = true
     private var messageID = 0
     /// Songs the page has, oldest first. It forgets old ones too.
@@ -38,14 +38,14 @@ final class CastShow {
     }
 
     func start() {
-        albumID = settings.albumID
+        showing = .current
         showedLyrics = settings.showsLyrics
         opening = Task {
-            await PhotoSource.requestAccess()
-            photos.open(albumID: albumID)
+            if showing.place.includesIPhone { await PhotoSource.requestAccess() }
+            photos.open(showing)
         }
         // (The change is announced just before it's made.)
-        settingsChanges = settings.objectWillChange
+        settingsChanges = settings.objectWillChange.merge(with: JellyfinAccount.shared.objectWillChange)
             .debounce(for: .milliseconds(200), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.settingsChanged() } }
         sendSettings()
@@ -85,9 +85,9 @@ final class CastShow {
     // MARK: - To the TV
 
     private func settingsChanged() {
-        if settings.albumID != albumID {
-            albumID = settings.albumID
-            photos.open(albumID: albumID)
+        if showing != .current {
+            showing = .current
+            photos.open(showing)
         }
         if settings.showsLyrics != showedLyrics {
             showedLyrics = settings.showsLyrics

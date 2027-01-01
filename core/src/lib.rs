@@ -5,6 +5,7 @@
 //! - `db`: the phone's library and what is set to sync
 //! - `sync`: downloads and clean-up
 //! - `lyrics`: time-synced lyrics, from files or LRCLIB
+//! - `jellyfin`: photos for the slideshow, from a Jellyfin server
 //! - `api` + `ffi`: what the Swift app calls
 
 pub mod analysis;
@@ -13,6 +14,7 @@ pub mod cycle;
 pub mod db;
 pub mod error;
 pub mod ffi;
+pub mod jellyfin;
 pub mod lyrics;
 pub mod model;
 pub mod smart;

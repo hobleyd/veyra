@@ -39,7 +39,7 @@
 		<string>_$(VEYRA_CAST_APP_ID)._googlecast._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Veyra connects to your AirSonic server on your local network, and plays to Chromecasts.</string>
+	<string>Veyra connects to your AirSonic and Jellyfin servers on your local network, and plays to Chromecasts.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Veyra shows your photos as a slideshow that moves with the music. They stay on your iPhone, unless you play to your TV.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

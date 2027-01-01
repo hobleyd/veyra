@@ -9,6 +9,8 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Size
+import au.com.sharpblue.veyra.tv.core.EngineException
+import au.com.sharpblue.veyra.tv.core.MusicService
 import au.com.sharpblue.veyra.tv.core.PhotoPlace
 import au.com.sharpblue.veyra.tv.core.Settings
 import au.com.sharpblue.veyra.tv.core.Song
@@ -58,7 +60,7 @@ class Immich(private val url: String, private val key: String, private val http:
 }
 
 /** Pictures for the slideshow, from wherever the settings say. */
-class PhotoSource(private val context: Context, private val settings: Settings, private val songs: () -> List<Song>) {
+class PhotoSource(private val context: Context, private val settings: Settings, private val music: MusicService, private val songs: () -> List<Song>) {
     private var deck = ArrayDeque<String>()
     private var deckIs: Any? = null
     private var lastCover: String? = null
@@ -66,12 +68,13 @@ class PhotoSource(private val context: Context, private val settings: Settings, 
     /** The next picture as a file's bytes, or an album cover if there are none. */
     suspend fun next(): ByteArray? {
         val place = settings.photoPlace
-        val from = listOf(place, settings.immichUrl, settings.immichKey, settings.immichAlbum)
+        val from = listOf(place, settings.immichUrl, settings.immichKey, settings.immichAlbum, settings.jellyfin, settings.jellyfinAlbum)
         if (from != deckIs) { deck.clear(); deckIs = from }
         repeat(5) {
             val picture = runCatching {
                 when (place) {
                     PhotoPlace.Immich -> immich()
+                    PhotoPlace.Jellyfin -> jellyfin()
                     PhotoPlace.Device -> device()
                     PhotoPlace.Covers -> return cover()
                 }
@@ -86,6 +89,18 @@ class PhotoSource(private val context: Context, private val settings: Settings, 
         val immich = Immich(settings.immichUrl, settings.immichKey)
         if (deck.isEmpty()) deck.addAll(immich.random(50, settings.immichAlbum))
         return deck.removeFirstOrNull()?.let { immich.picture(it) }
+    }
+
+    private suspend fun jellyfin(): ByteArray? {
+        val login = settings.jellyfin ?: return null
+        try {
+            if (deck.isEmpty()) deck.addAll(music.jellyfinRandom(login, settings.jellyfinAlbum))
+            return deck.removeFirstOrNull()?.let { music.jellyfinPhoto(login, it) }
+        } catch (e: EngineException) {
+            // Taken back on the server, so there's no sense in keeping it.
+            if (e.code == 401 && settings.jellyfin == login) settings.saveJellyfin(null)
+            throw e
+        }
     }
 
     private suspend fun device(): ByteArray? = withContext(Dispatchers.IO) {

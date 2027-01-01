@@ -1,6 +1,21 @@
 import Combine
 import Foundation
 
+/// Where the slideshow's photos come from.
+enum PhotoPlace: String, CaseIterable, Identifiable {
+    case iPhone, jellyfin, both
+    var id: Self { self }
+    var name: String {
+        switch self {
+        case .iPhone: "This iPhone"
+        case .jellyfin: "Jellyfin"
+        case .both: "Both"
+        }
+    }
+    var includesIPhone: Bool { self != .jellyfin }
+    var includesJellyfin: Bool { self != .iPhone }
+}
+
 /// The photo slideshow's settings, kept in UserDefaults.
 @MainActor
 final class VisualizerSettings: ObservableObject {
@@ -29,6 +44,18 @@ final class VisualizerSettings: ObservableObject {
         didSet { defaults.set(albumID, forKey: "visualizer.album") }
     }
 
+    @Published var photoPlace: PhotoPlace {
+        didSet { defaults.set(photoPlace.rawValue, forKey: "visualizer.photoPlace") }
+    }
+    /// The Jellyfin library or album to show; nil for all photos.
+    @Published var jellyfinAlbum: String? {
+        didSet { defaults.set(jellyfinAlbum, forKey: "visualizer.jellyfinAlbum") }
+    }
+    /// The address last typed. (The login has its own copy.)
+    @Published var jellyfinAddress: String {
+        didSet { defaults.set(jellyfinAddress, forKey: "visualizer.jellyfinAddress") }
+    }
+
     /// Whether to show lyrics, which looks songs up on LRCLIB.
     @Published var showsLyrics: Bool {
         didSet { defaults.set(showsLyrics, forKey: "visualizer.lyrics") }
@@ -41,6 +68,9 @@ final class VisualizerSettings: ObservableObject {
         intensity = defaults.object(forKey: "visualizer.intensity") as? Double ?? 0.7
         secondsPerPhoto = defaults.object(forKey: "visualizer.secondsPerPhoto") as? Int ?? 10
         albumID = defaults.string(forKey: "visualizer.album")
+        photoPlace = defaults.string(forKey: "visualizer.photoPlace").flatMap(PhotoPlace.init) ?? .iPhone
+        jellyfinAlbum = defaults.string(forKey: "visualizer.jellyfinAlbum")
+        jellyfinAddress = defaults.string(forKey: "visualizer.jellyfinAddress") ?? ""
         showsLyrics = defaults.object(forKey: "visualizer.lyrics") as? Bool ?? true
     }
 }

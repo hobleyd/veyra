@@ -41,9 +41,9 @@ struct ServerSettings: Equatable {
 }
 
 enum Keychain {
-    private static let service = "au.com.sharpblue.veyra.airsonic"
+    static let airsonic = "au.com.sharpblue.veyra.airsonic"
 
-    static func password(for account: String) -> String? {
+    static func password(for account: String, service: String = airsonic) -> String? {
         guard !account.isEmpty else { return nil }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -59,9 +59,9 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
-    static func setPassword(_ password: String, for account: String) {
+    static func setPassword(_ password: String, for account: String, service: String = airsonic) {
         guard !account.isEmpty else { return }
-        delete(for: account)
+        delete(for: account, service: service)
         let item: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -72,7 +72,7 @@ enum Keychain {
         SecItemAdd(item as CFDictionary, nil)
     }
 
-    static func delete(for account: String) {
+    static func delete(for account: String, service: String = airsonic) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

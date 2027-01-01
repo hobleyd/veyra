@@ -27,8 +27,12 @@ final class VisualizerModel: ObservableObject {
         Self.keepAwake()
         guard opening == nil else { return }
         opening = Task {
-            photosDenied = await !PhotoSource.requestAccess()
-            photos.open(albumID: VisualizerSettings.shared.albumID)
+            let choice = PhotoSource.Choice.current
+            if choice.place.includesIPhone {
+                let allowed = await PhotoSource.requestAccess()
+                photosDenied = !allowed && (choice.place == .iPhone || choice.login == nil)
+            }
+            photos.open(choice)
         }
     }
 
@@ -254,13 +258,18 @@ struct VisualizerSettingsView: View {
             }
 
             Section {
-                if allowed {
-                    Picker("Photos", selection: $settings.albumID) {
-                        Text("All Photos").tag(String?.none)
-                        ForEach(albums) { Text($0.name).tag(String?.some($0.id)) }
+                Picker("Show", selection: $settings.photoPlace) {
+                    ForEach(PhotoPlace.allCases) { Text($0.name).tag($0) }
+                }
+                if settings.photoPlace.includesIPhone {
+                    if allowed {
+                        Picker("iPhone album", selection: $settings.albumID) {
+                            Text("All Photos").tag(String?.none)
+                            ForEach(albums) { Text($0.name).tag(String?.some($0.id)) }
+                        }
+                    } else {
+                        Button("Allow Photos…") { Task { await allow() } }
                     }
-                } else {
-                    Button("Allow Photos…") { Task { await allow() } }
                 }
                 Picker("Change photo", selection: $settings.secondsPerPhoto) {
                     ForEach(VisualizerSettings.photoLengths, id: \.self) { Text("Every \($0) seconds").tag($0) }
@@ -268,8 +277,10 @@ struct VisualizerSettingsView: View {
             } header: {
                 Text("Photos")
             } footer: {
-                Text("Photos change on the beat. They stay on the iPhone, unless you play to a Chromecast or Apple TV: then they're sent straight to it, and not kept there.")
+                Text("Photos change on the beat. The iPhone's own stay on it, unless you play to a Chromecast or Apple TV: then they're sent straight to it, and not kept there.")
             }
+
+            if settings.photoPlace.includesJellyfin { JellyfinSection() }
 
             Section {
                 Toggle("Show Lyrics", isOn: $settings.showsLyrics)
@@ -296,7 +307,7 @@ struct VisualizerSettingsView: View {
         .onAppear { refresh() }
         .onChange(of: settings.opensWithMusic) { _, on in
             // Ask now, rather than in the middle of the first song.
-            if on { Task { await PhotoSource.requestAccess(); refresh() } }
+            if on, settings.photoPlace.includesIPhone { Task { await PhotoSource.requestAccess(); refresh() } }
         }
     }
 

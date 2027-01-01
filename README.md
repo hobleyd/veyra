@@ -26,7 +26,8 @@ plays anywhere, including in the car through CarPlay. There's an Android TV vers
 - **Photo slideshow (experimental).** Your photos fill the screen while music plays, bent by
   psychedelic effects that follow the bass, middle and treble, and change on the beat. Open it from
   Now Playing, or have it open by itself when music starts (Settings → Photo Slideshow, which also
-  picks the album, effect and strength). Tap it for controls.
+  picks the album, effect and strength). Tap it for controls. The photos can be the iPhone's, a
+  [Jellyfin](https://jellyfin.org) server's, or both (see "Photos from Jellyfin").
 - **Lyrics (experimental).** The slideshow shows each line as it's sung. Time-synced lyrics come from
   the song's own file or [LRCLIB](https://lrclib.net); failing that, the iPhone transcribes the
   downloaded song, marked auto-generated. Each song is done once and kept on the phone (the
@@ -61,6 +62,7 @@ plays anywhere, including in the car through CarPlay. There's an Android TV vers
     core/src/
       subsonic.rs, transport.rs   the server's API (HTTP behind a trait, so it can be faked)
       db/                         the phone's library in SQLite, with numbered migrations
+      jellyfin.rs                 photos for the slideshow, from a Jellyfin server
       smart.rs                    smart lists
       sync.rs                     downloads, analysis pass, clean-up
       analysis/                   loudness + waveform (Apple's decoders, symphonia fallback)
@@ -173,9 +175,9 @@ Building needs Rust (via rustup), Android Studio, and from its SDK Manager Andro
 
 It does what the iPhone app does, from the same engine, with these differences:
 
-- **Slideshow pictures** are album covers, the photos on the TV, or your own
-  [Immich](https://immich.app) server's (Settings → Photo Slideshow), since a TV can't see the
-  iPhone's photos.
+- **Slideshow pictures** are album covers, the photos on the TV, or those of your own Jellyfin
+  (see "Photos from Jellyfin") or [Immich](https://immich.app) server (Settings → Photo
+  Slideshow), since a TV can't see the iPhone's photos.
 - **Lyrics** come from the song's file or LRCLIB only; the TV doesn't transcribe songs.
 - Each has its own library, settings, smart lists and shuffle cycles. Nothing passes between the
   phone and the TV.
@@ -188,6 +190,31 @@ network. The tests use the real screens and the real engine with `tools/mock_air
 only the remote's buttons, and leave pictures in `android/app/build/screenshots`:
 
     cd android && ./gradlew :app:testDebugUnitTest
+
+## Photos from Jellyfin
+
+The iPhone and the TV each sign in to Jellyfin (10.9 or later) themselves, under Settings → Photo
+Slideshow. Veyra shows a Quick Connect code, and you approve it where you're already signed in to
+Jellyfin (Settings → Quick Connect).
+
+For a TV, first make a Jellyfin user for it: not an administrator, and with access to the photo
+library only. Approve the code while signed in as that user. Then the most anyone could get out of
+the TV is the photos it shows.
+
+- **No password on the TV.** What it holds is a login that you can cancel in Jellyfin under
+  Dashboard → Devices. Signing out in Veyra cancels it too.
+- **No administrators on the TV.** It hands an administrator's login straight back. (The iPhone
+  allows one.)
+- **https only**, with a certificate from a public authority such as Let's Encrypt. It's checked
+  against the list built into Veyra, not the TV's. Plain http and self-signed certificates are
+  refused, so a Jellyfin without https needs a reverse proxy in front.
+- **Kept encrypted**: by a key in the TV's keystore, or in the iPhone's Keychain, and no use on any
+  other device. It's in no address or log, and only ever goes to the server it came from:
+  redirects aren't followed.
+- **Little trust in what comes back.** Photos have to be JPEGs of a sensible size, and the
+  slideshow's page has no access to the network.
+
+To try the engine's side against a server: `cd core && cargo run --example jellyfin -- <address>`.
 
 ## Releases
 

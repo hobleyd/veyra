@@ -1,5 +1,6 @@
 package au.com.sharpblue.veyra.tv.ui
 
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +12,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -33,7 +35,10 @@ import androidx.tv.material3.Text
 import au.com.sharpblue.veyra.tv.BuildConfig
 import au.com.sharpblue.veyra.tv.core.DamagedSong
 import au.com.sharpblue.veyra.tv.core.Effect
+import au.com.sharpblue.veyra.tv.core.EngineException
 import au.com.sharpblue.veyra.tv.core.Format
+import au.com.sharpblue.veyra.tv.core.JellyfinAlbum
+import au.com.sharpblue.veyra.tv.core.JellyfinCode
 import au.com.sharpblue.veyra.tv.core.PhotoPlace
 import au.com.sharpblue.veyra.tv.core.Settings
 import au.com.sharpblue.veyra.tv.core.Storage
@@ -42,7 +47,13 @@ import au.com.sharpblue.veyra.tv.core.tidyAddress
 import au.com.sharpblue.veyra.tv.slideshow.Immich
 import au.com.sharpblue.veyra.tv.slideshow.ImmichAlbum
 import au.com.sharpblue.veyra.tv.slideshow.PhotoSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 @Composable
 fun SyncScreen() {
@@ -180,6 +191,7 @@ fun SlideshowSettingsScreen() {
                 }
             }
             if (settings.photoPlace == PhotoPlace.Device && !allowed) item { Note("Veyra isn't allowed to see this TV's photos, so album covers show instead. Allow it in the TV's own Settings → Apps → Veyra.") }
+            if (settings.photoPlace == PhotoPlace.Jellyfin) item { Jellyfin(settings) }
             if (settings.photoPlace == PhotoPlace.Immich) immich(settings)
             item { ChoiceLine("seconds", "Change picture", settings.secondsPerPhoto, Settings.photoLengths, { "Every $it seconds" }) { settings.secondsPerPhoto = it } }
             item { SectionTitle("Effects") }
@@ -190,6 +202,75 @@ fun SlideshowSettingsScreen() {
             item { SwitchLine("lyrics", "Show Lyrics", settings.showsLyrics) { settings.showsLyrics = it } }
             item { Note("Each song is looked up once on LRCLIB, a free public lyrics database, which is sent its title, artist, album and length.") }
         }
+    }
+}
+
+/** Signing in to Jellyfin by a code, so that no password is ever on the TV. */
+@Composable
+private fun Jellyfin(settings: Settings) {
+    val music = LocalGraph.current.music
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var said by remember { mutableStateOf<String?>(null) }
+    var code by remember { mutableStateOf<JellyfinCode?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var albums by remember { mutableStateOf<List<JellyfinAlbum>>(emptyList()) }
+    val login = settings.jellyfin
+    LaunchedEffect(login) {
+        albums = emptyList()
+        if (login == null) return@LaunchedEffect
+        runCatching { music.jellyfinAlbums(login) }.onSuccess { albums = it; said = null }.onFailure {
+            if (it is CancellationException) throw it
+            said = it.message
+            if ((it as? EngineException)?.code == 401) settings.saveJellyfin(null)
+        }
+    }
+    fun signIn() {
+        if (busy || settings.jellyfinUrl.isEmpty()) return
+        busy = true
+        said = "Connecting…"
+        scope.launch {
+            val name = android.provider.Settings.Global.getString(context.contentResolver, "device_name") ?: Build.MODEL ?: "TV"
+            runCatching { music.jellyfinStart(settings.jellyfinUrl, name) }.onSuccess { code = it; said = null }.onFailure { said = it.message }
+            busy = false
+        }
+    }
+    fun signOut(login: JsonObject) {
+        settings.saveJellyfin(null)
+        scope.launch {
+            said = runCatching { music.jellyfinSignOut(login) }.fold({ "Signed out." },
+                { "Signed out on this TV, but Jellyfin couldn't be told. Remove this TV there too, under Dashboard → Devices." })
+        }
+    }
+    Column {
+        if (login == null) TextLine("jellyfinUrl", "Jellyfin address", settings.jellyfinUrl, "e.g. https://jellyfin.example.com", address = true) {
+            settings.saveJellyfinUrl(tidyAddress(it))
+            said = null
+        } else ChoiceLine("jellyfinAlbum", "Album", settings.jellyfinAlbum, listOf(null) + albums.map { it.id },
+                          { id -> if (id == null) "All photos" else albums.firstOrNull { it.id == id }?.name ?: "Chosen album" }) { settings.saveJellyfinAlbum(it) }
+        // One button for both, so that it keeps the focus as it changes.
+        IconLine("jellyfinSign", if (login == null) "Sign In" else "Sign Out of Jellyfin", Icons.Default.Lock,
+                 if (login == null) "Shows a code to approve on your phone or computer" else "Signed in as ${(login["user"] as? JsonPrimitive)?.content}") {
+            if (login == null) signIn() else signOut(login)
+        }
+        said?.let { Note(it) }
+        Note(if (login == null) "Use a Jellyfin user made for the TV, which isn't an administrator and can only see your photos. Veyra never sees its password, and only connects over https."
+             else "The login is kept encrypted on this TV. If you lose the TV, remove it in Jellyfin under Dashboard → Devices and the login stops working.")
+    }
+    code?.let { waiting ->
+        LaunchedEffect(waiting) {
+            while (code == waiting) {
+                delay(2_000)
+                // Seen through even if this closes meanwhile, or a login
+                // could be given out that nobody has.
+                withContext(NonCancellable) {
+                    runCatching { music.jellyfinCheck(waiting) }.onSuccess { if (it != null) { settings.saveJellyfin(it); code = null } }
+                        .onFailure { said = it.message; code = null }
+                }
+            }
+        }
+        Menu("Code: ${waiting.code}", { code = null }, listOf(MenuItem("Cancel") {}),
+             note = "On your phone or computer, sign in to Jellyfin as the user for this TV, open Settings → Quick Connect and enter this code.")
     }
 }
 

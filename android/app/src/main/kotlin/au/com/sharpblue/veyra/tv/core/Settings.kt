@@ -9,6 +9,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -68,7 +70,7 @@ enum class Effect(val title: String) {
 
 /** Where the slideshow's pictures come from. */
 enum class PhotoPlace(val title: String) {
-    Covers("Album covers"), Device("Photos on this TV"), Immich("Immich server"),
+    Covers("Album covers"), Device("Photos on this TV"), Jellyfin("Jellyfin server"), Immich("Immich server"),
 }
 
 /** The app's own settings. Compose redraws what reads them when they change. */
@@ -122,6 +124,32 @@ class Settings(context: Context, private val vault: Vault = KeystoreVault()) {
     fun saveImmichAlbum(id: String?) {
         prefs.edit { putString("immich.album", id) }
         immichAlbum = id
+    }
+
+    /** The engine's login for Jellyfin, or null when signed out. It includes
+     *  the address it's for, so it can't be sent to another. */
+    var jellyfin by mutableStateOf(secret("jellyfin.login").let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() })
+        private set
+    var jellyfinAlbum by mutableStateOf(prefs.getString("jellyfin.album", null))
+        private set
+    /** The address last typed, to start from next time. */
+    var jellyfinUrl by mutableStateOf(prefs.getString("jellyfin.url", "")!!)
+        private set
+
+    fun saveJellyfin(login: JsonObject?) {
+        saveJellyfinAlbum(null)
+        prefs.edit { if (login == null) remove("jellyfin.login") else putString("jellyfin.login", vault.seal(login.toString())) }
+        jellyfin = login
+    }
+
+    fun saveJellyfinAlbum(id: String?) {
+        prefs.edit { putString("jellyfin.album", id) }
+        jellyfinAlbum = id
+    }
+
+    fun saveJellyfinUrl(url: String) {
+        prefs.edit { putString("jellyfin.url", url) }
+        jellyfinUrl = url
     }
 
     /** Where playback had got to. */

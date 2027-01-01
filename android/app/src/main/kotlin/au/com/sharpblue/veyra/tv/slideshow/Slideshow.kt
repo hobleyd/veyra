@@ -41,7 +41,7 @@ class Slideshow(context: Context, private val graph: Graph) : WebView(context) {
     private val photos = ConcurrentHashMap<String, ByteArray>()
     private val player = graph.player
     private val settings = graph.settings
-    private val source = PhotoSource(context, settings) { player.queue.items }
+    private val source = PhotoSource(context, settings, graph.music) { player.queue.items }
     private var photoCount = 0
     private var sending = false
 
@@ -93,7 +93,7 @@ class Slideshow(context: Context, private val graph: Graph) : WebView(context) {
         }
         scope.launch {
             var first = true
-            snapshotFlow { listOf(settings.photoPlace, settings.immichUrl, settings.immichAlbum) }.collect {
+            snapshotFlow { listOf(settings.photoPlace, settings.immichUrl, settings.immichAlbum, settings.jellyfin, settings.jellyfinAlbum) }.collect {
                 if (!first) tell("clearPhotos")
                 first = false
             }
