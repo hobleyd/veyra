@@ -126,27 +126,39 @@ final class VisualizerTests: XCTestCase {
         XCTAssertTrue(squares.isWhole)
     }
 
+    /// Runs Echoes at 60 frames a second with a beat every `gap` frames (0 for
+    /// none) until it could give way to the next photo. Returns how long that
+    /// took, and the frames in which rings set off.
+    private func runEchoes(gap: Int, hold: Double) -> (swirl: EchoSwirl, seconds: Double, starts: [Int]) {
+        var swirl = EchoSwirl(direction: -1)
+        var starts: [Int] = [], frame = 0
+        while Double(frame) / 60 < hold || !swirl.isFinished, frame < 7_200 {
+            let wasStill = swirl.position == swirl.position.rounded()
+            swirl.advance(by: 1.0 / 60, beat: gap > 0 && frame % gap == 0, pulse: 0.5, hold: hold, strength: 0.7, playing: true)
+            if wasStill, swirl.position > swirl.positionBefore { starts.append(frame) }
+            XCTAssertLessThanOrEqual(swirl.drift, 0)
+            frame += 1
+        }
+        return (swirl, Double(frame) / 60, starts)
+    }
+
     func testEchoesEndsUprightInTimeWhateverTheMusic() {
         for hold in [5.0, 10, 20, 30, 60] {
-            for (push, direction) in [(0.0, 1.0), (0.5, -1), (1, 1), (1, -1)] {
-                var swirl = EchoSwirl(direction: direction)
-                var time = 0.0, last = 0.0
-                while !swirl.isFinished, time < hold * 2 {
-                    swirl.advance(by: 1.0 / 60, push: push, hold: hold, strength: 0.7, playing: true)
-                    XCTAssertEqual(swirl.positionBefore, last)
-                    XCTAssertGreaterThanOrEqual(swirl.position, last)
-                    XCTAssertGreaterThanOrEqual(swirl.drift * direction, 0)
-                    last = swirl.position
-                    time += 1.0 / 60
-                }
-                XCTAssertLessThan(time, hold + SlideClock.beatPatience)
-                // An even number of half turns: upright.
-                XCTAssertGreaterThanOrEqual(swirl.position, 2)
-                XCTAssertEqual(swirl.position.truncatingRemainder(dividingBy: 2), 0)
-                swirl.advance(by: 1, push: 1, hold: hold, strength: 0.7, playing: true)
-                XCTAssertEqual(swirl.positionBefore, swirl.position)
-                XCTAssertEqual(swirl.drift, 0)
+            for gap in [0, 21, 30, 40, 55] {
+                let run = runEchoes(gap: gap, hold: hold)
+                XCTAssertLessThan(run.seconds, hold + SlideClock.beatPatience, "beat every \(gap) frames, \(hold) s")
+                XCTAssertGreaterThanOrEqual(run.swirl.position, 8)
+                XCTAssertEqual(run.swirl.position.truncatingRemainder(dividingBy: 8), 0)
             }
+        }
+    }
+
+    func testEchoesTurnsOnTheBeat() {
+        // 120 and 90 beats a minute. Rings move from the frame after a beat.
+        for gap in [30, 40] {
+            let starts = runEchoes(gap: gap, hold: 20).starts
+            XCTAssertGreaterThanOrEqual(starts.count, 16)
+            XCTAssertTrue(starts.allSatisfy { $0 % gap == 1 }, "\(starts)")
         }
     }
 
@@ -156,9 +168,9 @@ final class VisualizerTests: XCTestCase {
 
     func testEchoesKeepsThePhotoStillWhenPausedOrGentle() {
         var swirl = EchoSwirl(direction: 1)
-        swirl.advance(by: 1, push: 1, hold: 10, strength: 0.7, playing: false)
+        swirl.advance(by: 1, beat: true, pulse: 1, hold: 10, strength: 0.7, playing: false)
         XCTAssertEqual(swirl.position, 0)
-        swirl.advance(by: 1, push: 1, hold: 10, strength: 0.1, playing: true)
+        swirl.advance(by: 1, beat: true, pulse: 1, hold: 10, strength: 0.1, playing: true)
         XCTAssertEqual(swirl.position, 0)
         XCTAssertGreaterThan(swirl.drift, 0)
         XCTAssertTrue(swirl.isFinished)

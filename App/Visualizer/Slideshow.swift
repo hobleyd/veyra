@@ -90,13 +90,16 @@ struct SquareShuffle {
     }
 }
 
-/// Echoes' turning. Trails swirl over the whole photo, and under some of them
-/// the photo turns too: it's cut into rings, a few of which are turning at
-/// any moment. In each pass every ring makes a half turn, so the photo ends
-/// up upside down, then upright again after the next. There's always an even
-/// number of passes, done by the time the next photo is due.
+/// Echoes' turning. Trails swirl over the whole photo, surging on each beat,
+/// and the photo is cut into rings that turn with them: each beat sets off
+/// the next two or three. After four beats every ring has made a half turn
+/// and the photo is upside down; after eight it's upright again. It goes
+/// round like that until the next photo is due, always ending upright.
 struct EchoSwirl {
-    private static let secondsPerPass = 5.0
+    /// Beats to turn the whole photo upside down and back.
+    static let beatsPerCycle = 8
+    /// How long to wait for a beat before going on without one.
+    private static let beatPatience = 1.05
     /// Time for the trails to fade into the photo once it stops.
     private static let settle = 0.5
     /// Below this strength (and so with Reduce Motion) the photo stays still.
@@ -108,46 +111,61 @@ struct EchoSwirl {
     /// Picks the order the rings turn in.
     let seed = Double(Int.random(in: 0..<16))
 
-    /// Passes made, with a fraction while one is going on. The shader works
-    /// out from it how far each ring has turned.
+    /// Groups of rings turned, with a fraction while one is turning. The
+    /// shader works out from it how far each ring has turned.
     private(set) var position = 0.0
     /// What it was the frame before.
     private(set) var positionBefore = 0.0
     /// How far all the trails turned in the latest frame, in radians.
     private(set) var drift = 0.0
+    /// Whether the photo is upright, having been round.
     private(set) var isFinished = false
-    private var progress = 0.0
+    private var target = 0
     private var elapsed = 0.0
-    private var passes: Double?
+    private var waited = 0.0
+    /// Seconds between the music's beats, as last heard.
+    private var beatGap = 0.5
+    private var sinceBeat = 0.0
 
     init(direction: Double = Bool.random() ? 1 : -1) { self.direction = direction }
 
-    /// `push` is how hard the music is driving it, about 0...1: it hurries
-    /// and slows the turning, but not when it ends.
-    mutating func advance(by dt: Double, push: Double, hold: Double, strength: Double, playing: Bool) {
+    /// `pulse` is 1 on a beat, fading to 0 after it.
+    mutating func advance(by dt: Double, beat: Bool, pulse: Double, hold: Double, strength: Double, playing: Bool) {
         positionBefore = position
         drift = 0
+        // A turn that has begun finishes, even if the music stops. It takes
+        // most of a beat, and hurries if the next beat is already here.
+        if position < Double(target) {
+            let length = min(0.8, max(0.3, beatGap * 0.85))
+            position = min(Double(target), position + dt / length * max(1, Double(target) - position))
+        }
+        let isUpright = position == Double(target) && target % Self.beatsPerCycle == 0
+        if isUpright, target > 0 { isFinished = true }
         guard playing else { return }
-        let swirl = direction * dt * strength * (1.8 + 1.5 * push)
-        guard strength >= Self.leastStrength || passes != nil else {
+
+        elapsed += dt
+        waited += dt
+        sinceBeat += dt
+        if beat {
+            if sinceBeat < Self.beatPatience { beatGap = sinceBeat }
+            sinceBeat = 0
+        }
+        let left = hold - Self.settle - elapsed
+        if left > 0 || !isUpright { drift = direction * dt * strength * (0.6 + 3.5 * pulse) }
+        guard strength >= Self.leastStrength || target % Self.beatsPerCycle != 0 else {
             // Just the trails turn.
             isFinished = true
-            drift = swirl
             return
         }
-        guard !isFinished || passes == nil else { return }
+        // Round again only if there's time to finish.
+        let toGo = Self.beatsPerCycle - target % Self.beatsPerCycle
+        if target > 0, toGo == Self.beatsPerCycle, left < Double(toGo) * beatGap * 1.1 { return }
+        // Running late (few beats, or a short time per photo): don't wait.
+        let patience = min(Self.beatPatience, max(0.34, left / Double(toGo)))
+        guard beat || waited >= patience else { return }
+        waited = 0
+        target += 1
         isFinished = false
-        let all = passes ?? 2 * max(1, (hold / (2 * Self.secondsPerPass)).rounded())
-        passes = all
-        elapsed += dt
-        let left = max(0.25, hold - Self.settle - elapsed)
-        progress += dt * (1 - progress) / left * (0.6 + 0.8 * push)
-        if progress > 0.998 {
-            progress = 1
-            isFinished = true
-        }
-        position = all * progress
-        drift = swirl * min(1, (1 - progress) * 8)
     }
 }
 

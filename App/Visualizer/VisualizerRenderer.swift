@@ -181,7 +181,7 @@ final class VisualizerRenderer: NSObject, MTKViewDelegate {
         if current.effect != .echoes {
             if current.swirl.position != 0 || current.swirl.isFinished { current.swirl = EchoSwirl() }
         } else if clock.hasStarted, clock.fade == 0 {
-            current.swirl.advance(by: dt, push: Double(0.6 * motion.bass.value + 0.4 * motion.beat),
+            current.swirl.advance(by: dt, beat: beat, pulse: Double(motion.beat),
                                   hold: Double(settings.secondsPerPhoto), strength: intensity, playing: player.isPlaying)
         }
         let event = clock.advance(by: dt, hold: Double(settings.secondsPerPhoto), beat: beat,

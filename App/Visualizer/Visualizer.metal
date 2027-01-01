@@ -23,7 +23,7 @@ struct Uniforms {
     float intensity;    // the listener's setting, 0...1
     float squares;      // Sliding Squares' moves made on photo A; 0 = whole
     float squaresSeed;  // which moves those are
-    float swirl;        // Echoes' passes made on photo A (see EchoSwirl)
+    float swirl;        // the beats Echoes has turned photo A by (see EchoSwirl)
     float swirlBefore;  // the same, a frame ago
     float swirlSeed;    // the order its rings turn in
     float swirlDrift;   // how far all its trails turn in this frame
@@ -106,17 +106,17 @@ static float ringAt(float r) {
     return min(floor(r / 0.056f), echoRings - 1.0f);
 }
 
-/// How far Echoes has turned the ring at radius `r` after `passes` passes. In
-/// each pass the rings make a half turn each, in a scattered order, with
-/// about three of the ten on the go at once. (Rings next to each other in
-/// that order are always an odd number apart, so both ways show at once.)
-static float ringAngle(float r, float passes, float seed) {
-    const float together = 3.0f;
-    float ring = ringAt(r);
-    float pass = floor(passes);
-    float place = wrap(ring * (seed < 8.0f ? 3.0f : 7.0f) + seed + pass * 4.0f, echoRings);
-    float turned = clamp(((passes - pass) * (echoRings - 1.0f + together) - place) / together, 0.0f, 1.0f);
-    return 3.14159265f * (pass + smoothstep(0.0f, 1.0f, turned));
+/// How far Echoes has turned the ring at radius `r` after `beats` beats. Each
+/// beat turns two or three of the ten rings, in a scattered order, so four
+/// give them all a half turn. (Rings next to each other in that order are
+/// always an odd number apart, so both ways show at once.)
+static float ringAngle(float r, float beats, float seed) {
+    float pass = floor(beats / 4.0f);
+    float place = wrap(ringAt(r) * (seed < 8.0f ? 3.0f : 7.0f) + seed + pass * 4.0f, echoRings);
+    float group = floor(place * 4.0f / echoRings);
+    // Quickest on the beat itself, then gliding to a stop.
+    float left = 1.0f - clamp(beats - pass * 4.0f - group, 0.0f, 1.0f);
+    return 3.14159265f * (pass + 1.0f - left * left);
 }
 
 /// Colours deepen with the music. Brightness barely moves with the beat, on
@@ -187,7 +187,7 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
         float step = angle - ringAngle(r, swirl.y, u.swirlSeed);
         color = grade(samplePhoto(photo, rotate(p, -way * u.swirlDirection * angle), aspect, u.viewAspect), u);
         // Only just outwards, so the trails are arcs rather than streaks.
-        float2 back = rotate(screen, -way * (drift + u.swirlDirection * step * 1.6f)) / (1.0f + amount * 0.004f);
+        float2 back = rotate(screen, -way * (drift + u.swirlDirection * step * 1.3f)) / (1.0f + amount * 0.004f);
         float2 backUV = float2(back.x / u.viewAspect, back.y) + float2(0.5f, 0.5f);
         float3 trail = hueShift(last.sample(screenSampler, backUV, level(0.0f)).rgb, amount * 0.07f);
         float keep = smoothstep(0.0f, 0.3f, amount) * (0.95f + 0.03f * amount);
