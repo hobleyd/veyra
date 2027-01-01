@@ -3,14 +3,13 @@ import Foundation
 /// The looks. The raw values are saved in the settings and `shaderIndex`
 /// is what Visualizer.metal switches on.
 enum VisualizerEffect: String, CaseIterable, Identifiable {
-    case surprise, pulse, kaleidoscope, liquid, tunnel, echoes, prism, acid, squares
+    case surprise, kaleidoscope, liquid, tunnel, echoes, prism, acid, squares
 
     var id: String { rawValue }
 
     var name: String {
         switch self {
         case .surprise: "Surprise Me"
-        case .pulse: "Pulse"
         case .kaleidoscope: "Kaleidoscope"
         case .liquid: "Liquid"
         case .tunnel: "Tunnel"

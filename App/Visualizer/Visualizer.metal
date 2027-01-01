@@ -112,21 +112,24 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
     float zoom = 1.04f + 0.10f * (1.0f - exp(-age * 0.06f)) + amount * (0.05f * u.bass + 0.06f * u.beat);
     float2 p = screen / zoom;
     int look = int(effect + 0.5f);
-    float3 color;
+    float3 color = float3(0.0f, 0.0f, 0.0f);
 
-    if (look == 1) {
-        // Kaleidoscope: fold the angle into mirrored wedges, turning.
+    if (look == 0) {
+        // Kaleidoscope: the photo itself in the middle, in a flower-shaped
+        // window that swells with the bass, and mirrored round it in wedges.
         float wedge = 3.14159265f / 6.0f;
-        float a = atan2(p.y, p.x) + u.phase * 0.35f;
-        a = abs(fract(a / (2.0f * wedge)) * 2.0f - 1.0f) * wedge;
-        float reach = r * (1.25f - 0.35f * u.bass * amount);
-        float2 folded = rotate(float2(cos(a), sin(a)) * reach, u.phase * 0.22f)
-            + 0.18f * float2(sin(u.phase * 0.31f), cos(u.phase * 0.23f));
+        float a = atan2(p.y, p.x) + 0.35f * sin(u.phase * 0.35f);
+        float turned = abs(fract(a / (2.0f * wedge)) * 2.0f - 1.0f) * wedge;
+        // Each wedge shows a big upright piece of the photo.
+        float2 folded = rotate(float2(cos(turned), sin(turned)) * r, -1.5707963f + 0.3f * sin(u.phase * 0.22f))
+            + 0.06f * float2(sin(u.phase * 0.31f), cos(u.phase * 0.23f));
         float3 plain = samplePhoto(photo, p, aspect, u.viewAspect);
-        float3 mirrored = samplePhoto(photo, folded, aspect, u.viewAspect);
-        color = mix(plain, mirrored, smoothstep(0.0f, 0.45f, amount));
-        color = hueShift(color, amount * (0.5f * sin(u.phase * 0.4f) + 0.6f * u.treble * r));
-    } else if (look == 2) {
+        float3 mirrored = hueShift(samplePhoto(photo, folded, aspect, u.viewAspect),
+                                   amount * (0.5f * sin(u.phase * 0.4f) + 0.9f * u.treble * r));
+        float window = (0.15f + 0.03f * u.bass) * (1.0f + 0.10f * cos(a * 6.0f));
+        float outside = smoothstep(window - 0.025f, window + 0.025f, r);
+        color = mix(plain, mirrored, outside * smoothstep(0.0f, 0.45f, amount));
+    } else if (look == 1) {
         // Liquid: the photo is painted on water, and the bass makes waves.
         float depth = amount * (0.018f + 0.05f * u.bass + 0.02f * u.beat);
         float2 q = p;
@@ -135,7 +138,7 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
         color = samplePhoto(photo, q, aspect, u.viewAspect);
         float sheen = sin((q.x + q.y) * 14.0f + u.phase * 2.0f);
         color = hueShift(color, amount * (0.9f * sheen * (0.35f + u.mid)));
-    } else if (look == 3) {
+    } else if (look == 2) {
         // Tunnel: fly down a tube lined with the photo.
         float a = atan2(p.y, p.x) / 3.14159265f;
         float depth = 0.32f / (r + 0.04f);
@@ -148,7 +151,7 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
         tube *= smoothstep(0.0f, 0.22f, r) * (0.9f + 0.25f * u.bass);
         tube = hueShift(tube, amount * (depth * 0.5f + u.phase * 0.3f));
         color = mix(plain, tube, smoothstep(0.0f, 0.45f, amount));
-    } else if (look == 4) {
+    } else if (look == 3) {
         // Echoes: the last frame, a touch bigger, turned and tinted, shows
         // through this one, so bright things leave trails.
         // Only the photo is graded: grading the trail too would add up from
@@ -160,7 +163,7 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
         float3 trail = hueShift(last.sample(screenSampler, backUV, level(0.0f)).rgb, amount * 0.09f);
         float keep = smoothstep(0.0f, 0.3f, amount) * (0.80f + 0.16f * amount - 0.06f * u.beat);
         return mix(color, max(color * 0.8f, trail * 0.985f), keep);
-    } else if (look == 5) {
+    } else if (look == 4) {
         // Prism: red, green and blue come apart, and beats send out a ripple.
         float2 outward = r > 0.0001f ? screen / r : float2(0.0f, 0.0f);
         float ripple = sin(r * 34.0f - u.phase * 7.0f) * amount * (0.004f + 0.022f * u.beat);
@@ -170,7 +173,7 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
         color = float3(samplePhoto(photo, q + apart, aspect, u.viewAspect).r,
                        samplePhoto(photo, q, aspect, u.viewAspect).g,
                        samplePhoto(photo, q - apart, aspect, u.viewAspect).b);
-    } else if (look == 6) {
+    } else if (look == 5) {
         // Acid: brightness becomes a drifting rainbow, in bands.
         color = samplePhoto(photo, p, aspect, u.viewAspect);
         float l = luma(color);
@@ -181,7 +184,7 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
         // Keeps the photo's light and shade, so it stays recognisable.
         rainbow *= (0.25f + 0.95f * l) * contour;
         color = mix(color, rainbow, amount * (0.6f + 0.3f * u.bass));
-    } else if (look == 7) {
+    } else if (look == 6) {
         // Sliding Squares: the photo cut up and its squares slid about.
         float2 grid = float2(6.0f, max(1.0f, round(6.0f / u.viewAspect)));
         float2 cell = squareOrigin(uv * grid, grid, squares, u.squaresSeed);
@@ -196,10 +199,6 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
         float edge = min(min(inside.x, 1.0f - inside.x), min(inside.y, 1.0f - inside.y));
         float gap = 0.015f + 0.03f * u.bass * amount;
         color *= 1.0f - 0.85f * apart * (1.0f - smoothstep(gap, gap + 0.02f, edge));
-    } else {
-        // Pulse: the photo as it is, moving with the music.
-        color = samplePhoto(photo, p, aspect, u.viewAspect);
-        color = hueShift(color, amount * 0.35f * u.treble * sin(u.phase));
     }
 
     return grade(color, u);

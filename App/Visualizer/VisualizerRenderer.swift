@@ -101,7 +101,7 @@ final class VisualizerRenderer: NSObject, MTKViewDelegate {
         self.settings = settings
         self.nextPicture = nextPicture
         chosenEffect = settings.effect
-        current = Slide(texture: try Self.black(device), effect: settings.effect.forNextPhoto(after: .pulse))
+        current = Slide(texture: try Self.black(device), effect: settings.effect.forNextPhoto(after: .surprise))
         super.init()
     }
 
