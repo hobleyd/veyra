@@ -375,9 +375,11 @@ private final class ShowChannel: GCKCastChannel {
 
 /// Google's cast button. It hides itself when there's no Wi-Fi.
 struct CastButton: UIViewRepresentable {
+    var tint = UIColor.secondaryLabel
+
     func makeUIView(context: Context) -> GCKUICastButton {
         let button = GCKUICastButton(frame: CGRect(x: 0, y: 0, width: 36, height: 36))
-        button.tintColor = .secondaryLabel
+        button.tintColor = tint
         return button
     }
 

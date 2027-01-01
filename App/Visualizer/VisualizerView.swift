@@ -125,18 +125,19 @@ struct VisualizerView: View {
                 Button("Close", systemImage: "xmark") { dismiss() }
                     .labelStyle(.iconOnly)
                     .font(.title3)
-                    .frame(width: 44, height: 44)
-                    .background(.ultraThinMaterial, in: Circle())
+                    .overPhoto()
                 Spacer()
                 if showsLyrics, let note = lyricsNote {
                     Text(note).font(.footnote).foregroundStyle(.secondary)
                 }
-                CastButton().frame(width: 36, height: 36)
-                RoutePicker().frame(width: 36, height: 36)
-                Toggle("Lyrics", systemImage: "quote.bubble", isOn: $settings.showsLyrics)
+                CastButton(tint: .white).overPhoto()
+                RoutePicker(tint: .white).overPhoto()
+                Toggle("Lyrics", systemImage: settings.showsLyrics ? "quote.bubble.fill" : "quote.bubble", isOn: $settings.showsLyrics)
                     .toggleStyle(.button)
+                    .buttonStyle(.plain)
                     .labelStyle(.iconOnly)
                     .font(.title3)
+                    .overPhoto()
             }
             Spacer()
             VStack(spacing: 14) {
@@ -183,6 +184,16 @@ struct VisualizerView: View {
         }
         .foregroundStyle(.white)
         .padding()
+    }
+}
+
+private extension View {
+    /// A dark disc behind a button, so it shows up on any photo. (A see-through
+    /// material takes on the photo's colours, and bright ones drown the icon.)
+    func overPhoto() -> some View {
+        frame(width: 44, height: 44)
+            .background(.black.opacity(0.6), in: Circle())
+            .overlay(Circle().strokeBorder(.white.opacity(0.35)))
     }
 }
 

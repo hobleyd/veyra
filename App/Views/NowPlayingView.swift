@@ -141,9 +141,16 @@ struct NowPlayingView: View {
 
 /// AirPlay / Bluetooth output picker.
 struct RoutePicker: UIViewRepresentable {
+    /// Nil for the system's own colour.
+    var tint: UIColor?
+
     func makeUIView(context: Context) -> AVRoutePickerView {
         let v = AVRoutePickerView()
         v.prioritizesVideoDevices = false
+        if let tint {
+            v.tintColor = tint
+            v.activeTintColor = tint
+        }
         return v
     }
 

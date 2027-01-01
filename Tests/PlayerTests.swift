@@ -89,7 +89,9 @@ final class PlayerTests: XCTestCase {
         player.next()
         let last = player.current!.id
         player.next()   // straight away, while the last song's mark is in flight
-        await settle(400)
+        // (Not a fixed wait: a busy CI machine can take seconds.)
+        for _ in 0..<100 where fake.calls.filter({ $0.hasPrefix("cycleOrder") }).count < 2 { await settle() }
+        await settle()
         let calls = fake.calls
         let mark = calls.firstIndex(of: "cyclePlayed \(last)")!
         let nextCycle = calls.lastIndex { $0.hasPrefix("cycleOrder") }!
