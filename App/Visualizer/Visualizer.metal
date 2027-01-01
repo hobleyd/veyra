@@ -151,17 +151,19 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
         tube = hueShift(tube, amount * (depth * 0.5f + u.phase * 0.3f));
         color = mix(plain, tube, smoothstep(0.0f, 0.45f, amount));
     } else if (look == 3) {
-        // Echoes: the last frame, a touch bigger, turned and tinted, shows
-        // through this one, so bright things leave trails.
+        // Echoes: the last frame, turned a little and tinted, shows through
+        // this one, so bright things leave trails that swirl round the photo.
         // Only the photo is graded: grading the trail too would add up from
         // frame to frame until the whole screen was one solid colour.
         color = grade(samplePhoto(photo, p, aspect, u.viewAspect), u);
-        float2 back = rotate(screen, amount * 0.012f * sin(u.phase * 0.5f))
-            / (1.0f + amount * (0.012f + 0.03f * u.bass));
+        // Always the same way round, faster with the bass, and only just
+        // outwards, so the trails are arcs rather than streaks.
+        float turn = amount * (0.03f + 0.025f * u.bass + 0.015f * u.beat);
+        float2 back = rotate(screen, -turn) / (1.0f + amount * 0.004f);
         float2 backUV = float2(back.x / u.viewAspect, back.y) + float2(0.5f, 0.5f);
-        float3 trail = hueShift(last.sample(screenSampler, backUV, level(0.0f)).rgb, amount * 0.09f);
-        float keep = smoothstep(0.0f, 0.3f, amount) * (0.80f + 0.16f * amount - 0.06f * u.beat);
-        return mix(color, max(color * 0.8f, trail * 0.985f), keep);
+        float3 trail = hueShift(last.sample(screenSampler, backUV, level(0.0f)).rgb, amount * 0.07f);
+        float keep = smoothstep(0.0f, 0.3f, amount) * (0.95f + 0.03f * amount);
+        return mix(color, max(color * 0.7f, trail * 0.99f), keep);
     } else if (look == 4) {
         // Prism: red, green and blue come apart, and beats send out a ripple.
         float2 outward = r > 0.0001f ? screen / r : float2(0.0f, 0.0f);
