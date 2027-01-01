@@ -136,8 +136,9 @@ Out of the box Veyra uses Google's own player, so a Chromecast plays the music w
 cover. For the slideshow and lyrics it has to load Veyra's page (`docs/cast/`), which Google
 requires to be registered:
 
-1. Put `docs/cast/` on an https address. GitHub Pages will do (repository Settings → Pages →
-   deploy from `main`, `/docs`), which makes it `https://<user>.github.io/veyra/cast/`.
+1. Put `docs/cast/` on an https address. This repository publishes it to
+   <https://hobleyd.github.io/veyra/> with GitHub Pages (`.github/workflows/cast-page.yml`). In a
+   fork, set Settings → Pages → Source to GitHub Actions.
 2. Register at the [Google Cast SDK Developer Console](https://cast.google.com/publish) (US$5,
    once). Add a **Custom Receiver** with that address, and add your Chromecast by serial number.
    Restart the Chromecast after about 15 minutes. Until the receiver is published, it only works
