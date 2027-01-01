@@ -106,6 +106,21 @@ class PhotoSourceTest {
         } finally { jellyfin.stop() }
     }
 
+    @Test fun theImmichKeyOnlyGoesToItsOwnServerOverHttps() = runBlocking {
+        for (address in listOf("http://192.168.1.10:2283", "http://127.0.0.1.example.com")) {
+            val e = runCatching { Immich(address, "key").albums() }.exceptionOrNull()
+            assertTrue("$e", "https" in e!!.message!!)
+        }
+        val moved = MockWebServer()
+        moved.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "$url/api/albums"))
+        moved.start()
+        try {
+            val e = runCatching { Immich(moved.url("/").toString().trimEnd('/'), "key").albums() }.exceptionOrNull()
+            assertTrue("$e", "another address" in e!!.message!!)
+            assertTrue(asked.isEmpty())
+        } finally { moved.shutdown() }
+    }
+
     @Test fun showsCoversIfThePhotosCannotBeHad() = runBlocking {
         settings.photoPlace = PhotoPlace.Immich
         settings.saveImmich(url, "wrong")

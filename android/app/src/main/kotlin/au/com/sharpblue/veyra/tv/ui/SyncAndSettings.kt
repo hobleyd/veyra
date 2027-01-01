@@ -289,7 +289,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.immich(settings: Sett
         }
         LaunchedEffect(Unit) { load() }
         Column {
-            TextLine("immichUrl", "Immich address", url, "e.g. http://192.168.1.10:2283", address = true) {
+            TextLine("immichUrl", "Immich address", url, "e.g. https://immich.example.com", address = true) {
                 url = tidyAddress(it)
                 settings.saveImmich(url, key)
                 load()
@@ -301,7 +301,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.immich(settings: Sett
             }
             ChoiceLine("immichAlbum", "Album", settings.immichAlbum, listOf(null) + albums.map { it.id },
                        { id -> if (id == null) "All photos" else albums.firstOrNull { it.id == id }?.albumName ?: "Chosen album" }) { settings.saveImmichAlbum(it) }
-            Note((said?.let { "$it. " } ?: "") + "Make a key in Immich under Account Settings → API Keys, with asset.read, asset.view and album.read.")
+            Note((said?.let { "${it.trimEnd('.')}. " } ?: "") + "Veyra only connects over https. Make a key in Immich under Account Settings → API Keys, with asset.read, asset.view and album.read.")
         }
     }
 }

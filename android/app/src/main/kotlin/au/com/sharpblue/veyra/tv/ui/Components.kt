@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -151,6 +152,11 @@ fun <T> Loaded(vararg keys: Any?, load: suspend () -> T, content: @Composable (T
         if (got.isSuccess || value?.isSuccess != true) value = got
     }
     val now = value
+    val entry = LocalEntry.current
+    if (now == null && entry != null) DisposableEffect(entry) {
+        entry.loading++
+        onDispose { entry.loading-- }
+    }
     when {
         now == null -> Message("Loading…")
         now.isFailure -> Message(now.exceptionOrNull()?.message ?: "Something went wrong.") {

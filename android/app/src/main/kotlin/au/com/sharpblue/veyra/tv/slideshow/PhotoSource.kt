@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -30,15 +31,24 @@ import java.util.concurrent.TimeUnit
 @Serializable data class ImmichAlbum(val id: String, val albumName: String, val assetCount: Int = 0)
 @Serializable private data class ImmichAsset(val id: String)
 
-/** Random photos from an Immich server (immich.app), by its public API. */
-class Immich(private val url: String, private val key: String, private val http: OkHttpClient = client) {
+/**
+ * Random photos from an Immich server (immich.app), by its public API. The
+ * key only goes over https, and only to the address given: a redirect, which
+ * could take it somewhere else, isn't followed. (Plain http works to this
+ * device itself, for the tests.)
+ */
+class Immich(private val url: String, private val key: String) {
     private val json = Json { ignoreUnknownKeys = true }
 
     private fun ask(path: String, body: String? = null): ByteArray {
+        val address = url.toHttpUrlOrNull() ?: throw IOException("That isn't a server's address. It should look like https://immich.example.com.")
+        if (!address.isHttps && address.host !in listOf("127.0.0.1", "localhost", "::1"))
+            throw IOException("Veyra only connects to Immich over https. With http, anyone on the network could copy the key and see your photos.")
         val request = Request.Builder().url("$url/api/$path").header("x-api-key", key).header("Accept", "*/*")
         if (body != null) request.post(body.toRequestBody("application/json".toMediaType()))
-        http.newCall(request.build()).execute().use { r ->
+        keyed.newCall(request.build()).execute().use { r ->
             if (r.code == 401 || r.code == 403) throw IOException("Immich refused the key. It needs asset.read, asset.view and album.read.")
+            if (r.isRedirect) throw IOException("The server sent Veyra to another address. Enter the address Immich itself is at.")
             if (!r.isSuccessful) throw IOException("Immich answered HTTP ${r.code}.")
             return r.body?.bytes() ?: ByteArray(0)
         }
@@ -56,7 +66,11 @@ class Immich(private val url: String, private val key: String, private val http:
     /** About 1440 pixels, and the right way up. */
     suspend fun picture(id: String): ByteArray = withContext(Dispatchers.IO) { ask("assets/$id/thumbnail?size=preview") }
 
-    companion object { val client: OkHttpClient = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build() }
+    companion object {
+        /** For album covers, which carry no key. */
+        val client: OkHttpClient = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build()
+        private val keyed = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+    }
 }
 
 /** Pictures for the slideshow, from wherever the settings say. */

@@ -177,7 +177,8 @@ It does what the iPhone app does, from the same engine, with these differences:
 
 - **Slideshow pictures** are album covers, the photos on the TV, or those of your own Jellyfin
   (see "Photos from Jellyfin") or [Immich](https://immich.app) server (Settings → Photo
-  Slideshow), since a TV can't see the iPhone's photos.
+  Slideshow), since a TV can't see the iPhone's photos. Immich has to be on https too, and its
+  key is never sent anywhere else.
 - **Lyrics** come from the song's file or LRCLIB only; the TV doesn't transcribe songs.
 - Each has its own library, settings, smart lists and shuffle cycles. Nothing passes between the
   phone and the TV.

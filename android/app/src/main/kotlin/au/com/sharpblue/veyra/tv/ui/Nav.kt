@@ -59,6 +59,8 @@ class Entry(val screen: Screen, val id: Int) {
     var lastFocus: String? = null
     /** Whether an item still has to be given the focus. */
     var wantsFocus by mutableStateOf(true)
+    /** How many of its lists are still loading. */
+    var loading = 0
     private var kept: Any? = null
 
     /** Something that lasts as long as the screen is open, covered or not. */
@@ -132,6 +134,10 @@ fun FocusFallback(entry: Entry, content: FocusRequester, ready: Boolean) {
     LaunchedEffect(entry, entry.wantsFocus, ready) {
         if (entry.wantsFocus && ready) {
             kotlinx.coroutines.delay(400)
+            // What's coming may be what should have it. (But not for ever.)
+            var waits = 0
+            while (entry.wantsFocus && entry.loading > 0 && waits++ < 50) kotlinx.coroutines.delay(100)
+            if (waits > 0) kotlinx.coroutines.delay(400)
             if (entry.wantsFocus) {
                 runCatching { content.requestFocus() }
                 entry.wantsFocus = false
