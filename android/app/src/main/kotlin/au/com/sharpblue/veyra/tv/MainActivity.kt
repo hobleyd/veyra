@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -108,7 +107,7 @@ fun VeyraTV(graph: Graph) {
 
 @Composable
 private fun Rail(nav: Nav, graph: Graph) {
-    val icons = mapOf(Tab.Library to Icons.Default.LibraryMusic, Tab.Server to Icons.Default.Dns, Tab.Search to Icons.Default.Search,
+    val icons = mapOf(Tab.Library to Icons.Default.LibraryMusic, Tab.Search to Icons.Default.Search,
                       Tab.Sync to Icons.Default.Sync, Tab.Settings to Icons.Default.Settings)
     val colors = ListItemDefaults.colors(
         focusedContainerColor = MaterialTheme.colorScheme.primary, focusedContentColor = MaterialTheme.colorScheme.onPrimary,
@@ -158,19 +157,11 @@ private fun Screens(nav: Nav, covered: Boolean) {
 @Composable
 private fun Show(s: Screen) = when (s) {
     is Screen.Root -> when (s.tab) {
-        Tab.Library -> LibraryScreen()
-        Tab.Server -> ServerScreen()
+        Tab.Library -> ServerScreen()
         Tab.Search -> SearchScreen()
         Tab.Sync -> SyncScreen()
         Tab.Settings -> SettingsScreen()
     }
-    is Screen.LibraryItems -> LibraryItemsScreen(s.kind, s.title)
-    is Screen.LibraryItemSongs -> LibraryItemSongsScreen(s.item)
-    Screen.LibraryArtists -> LibraryArtistsScreen()
-    is Screen.LibraryArtist -> LibraryArtistScreen(s.artist)
-    Screen.LibraryAlbums -> LibraryAlbumsScreen()
-    is Screen.LibraryAlbum -> LibraryAlbumScreen(s.album)
-    Screen.LibrarySongs -> LibrarySongsScreen()
     Screen.ServerArtists -> ServerArtistsScreen()
     is Screen.ServerArtist -> ServerArtistScreen(s.artist)
     is Screen.ServerAlbums -> ServerAlbumsScreen(s.type, s.genre)

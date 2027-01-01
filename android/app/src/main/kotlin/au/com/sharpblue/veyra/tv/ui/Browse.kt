@@ -80,59 +80,7 @@ private fun ArtistGrid(artists: List<Artist>, subtitle: (Artist) -> String?, onO
     }
 }
 
-// On this TV
-
-@Composable
-fun LibraryScreen() {
-    val graph = LocalGraph.current
-    val nav = LocalNav.current
-    val scope = rememberCoroutineScope()
-    var storage by remember { mutableStateOf<Storage?>(null) }
-    LaunchedEffect(graph.sync.revision) { storage = runCatching { graph.music.storage() }.getOrNull() }
-    val s = storage
-    Page("Library", s?.takeIf { it.songs > 0 }?.let {
-        dotted(Format.songs(it.songs), Format.bytes(it.bytes), if (it.pending > 0) "${it.pending} still to download" else null)
-    }) {
-        PageList {
-            item { IconLine("playlists", "Playlists", Icons.AutoMirrored.Default.QueueMusic, first = true) { nav.open(Screen.LibraryItems("playlist", "Playlists")) } }
-            item { IconLine("smart", "Smart Lists", Icons.Default.AutoAwesome) { nav.open(Screen.LibraryItems("smart", "Smart Lists")) } }
-            item { IconLine("artists", "Artists", Icons.Default.Mic) { nav.open(Screen.LibraryArtists) } }
-            item { IconLine("albums", "Albums", Icons.Default.Album) { nav.open(Screen.LibraryAlbums) } }
-            item { IconLine("songs", "Songs", Icons.Default.MusicNote) { nav.open(Screen.LibrarySongs) } }
-            item {
-                IconLine("all", "Shuffle Everything", Icons.Default.Shuffle, enabled = (s?.songs ?: 0) > 0) {
-                    scope.launch {
-                        runCatching { graph.music.librarySongs() }.onSuccess {
-                            graph.player.play(it, PlaySource.Cycle(Collection.LIBRARY))
-                            nav.show(Overlay.NowPlaying)
-                        }
-                    }
-                }
-            }
-            if (s?.songs == 0) item {
-                Note("Nothing is on this TV yet. That's fine: the Server tab plays straight from your server. To keep music here too, open an album, artist, playlist or smart list there and pick Sync to TV.")
-            }
-        }
-    }
-}
-
-@Composable
-fun LibraryItemsScreen(kind: String, title: String) {
-    val graph = LocalGraph.current
-    val nav = LocalNav.current
-    Page(title) {
-        Loaded(graph.sync.revision, load = { graph.music.libraryItems(kind) }) { items ->
-            if (items.isEmpty()) Message("No ${title.lowercase()} on this TV. Sync some from the Server tab.")
-            else PageList {
-                itemsIndexed(items, key = { _, it -> it.id }) { i, item ->
-                    Line("${item.id}", item.name,
-                         if (item.downloaded < item.songCount) "${item.downloaded} of ${item.songCount} songs downloaded" else Format.songs(item.songCount),
-                         first = i == 0, leading = { Cover(item, Modifier.size(44.dp)) }) { nav.open(Screen.LibraryItemSongs(item)) }
-                }
-            }
-        }
-    }
-}
+// Shared by the pages below
 
 @Composable
 private fun SongsPage(title: String, source: PlaySource, actions: @Composable () -> Unit = {}, load: suspend (MusicService) -> List<Song>) {
@@ -142,54 +90,6 @@ private fun SongsPage(title: String, source: PlaySource, actions: @Composable ()
     }
 }
 
-@Composable
-fun LibraryItemSongsScreen(item: SyncItem) =
-    SongsPage(item.name, if (item.kind == "album") PlaySource.Album else PlaySource.Cycle(Collection.of(item))) { it.libraryItemSongs(item.id) }
-
-@Composable
-fun LibraryArtistsScreen() {
-    val graph = LocalGraph.current
-    val nav = LocalNav.current
-    Filtered("Artists") { filter ->
-        Loaded(graph.sync.revision, load = { graph.music.libraryArtists() }) { all ->
-            val shown = all.filter { it.name.has(filter) }
-            if (shown.isEmpty()) Message(if (all.isEmpty()) "No artists on this TV." else "Nothing matches “$filter”.")
-            else ArtistGrid(shown, { dotted("${it.albumCount ?: 0} albums", Format.songs(it.songCount ?: 0)) }) { nav.open(Screen.LibraryArtist(it)) }
-        }
-    }
-}
-
-@Composable
-fun LibraryArtistScreen(artist: Artist) {
-    val graph = LocalGraph.current
-    val nav = LocalNav.current
-    Page(artist.name) {
-        Loaded(graph.sync.revision, load = { graph.music.libraryAlbums(artist.id) to graph.music.libraryArtistSongs(artist.id) }) { (albums, songs) ->
-            PageList {
-                songs(songs, PlaySource.Cycle(Collection.artist(artist.id)), heading = {
-                    if (albums.isNotEmpty()) SectionTitle("Albums")
-                    albums.forEach { a ->
-                        Line("album ${a.id}", a.name, a.year?.toString(), leading = { Cover(a, Modifier.size(44.dp)) }) { nav.open(Screen.LibraryAlbum(a)) }
-                    }
-                    SectionTitle("Songs")
-                })
-            }
-        }
-    }
-}
-
-@Composable
-fun LibraryAlbumsScreen() {
-    val graph = LocalGraph.current
-    val nav = LocalNav.current
-    Filtered("Albums") { filter ->
-        Loaded(graph.sync.revision, load = { graph.music.libraryAlbums() }) { all ->
-            val shown = all.filter { it.name.has(filter) || it.artist.orEmpty().has(filter) }
-            if (shown.isEmpty()) Message(if (all.isEmpty()) "No albums on this TV." else "Nothing matches “$filter”.")
-            else AlbumGrid(shown) { nav.open(Screen.LibraryAlbum(it)) }
-        }
-    }
-}
 
 @Composable
 private fun AlbumPage(album: Album, songs: List<Song>, actions: @Composable () -> Unit) {
@@ -204,30 +104,13 @@ private fun AlbumPage(album: Album, songs: List<Song>, actions: @Composable () -
     }
 }
 
-@Composable
-fun LibraryAlbumScreen(album: Album) {
-    val graph = LocalGraph.current
-    Loaded(graph.sync.revision, load = { graph.music.libraryAlbumSongs(album.id) }) { AlbumPage(album, it) {} }
-}
-
-/** Unfiltered, it's the whole library's cycle; a search is shuffled once. */
-@Composable
-fun LibrarySongsScreen() {
-    val graph = LocalGraph.current
-    Filtered("Songs") { filter ->
-        Loaded(graph.sync.revision, load = { graph.music.librarySongs() }) { all ->
-            val shown = remember(all, filter) { all.filter { it.title.has(filter) || it.subtitle.has(filter) } }
-            PageList { songs(shown, if (filter.isEmpty()) PlaySource.Cycle(Collection.LIBRARY) else PlaySource.Once) }
-        }
-    }
-}
 
 // On the server
 
 @Composable
 fun ServerScreen() {
     val nav = LocalNav.current
-    Page("Server") {
+    Page("Library") {
         if (!LocalGraph.current.settings.server.isComplete) {
             return@Page Message("Add your AirSonic server in Settings to start.") {
                 androidx.tv.material3.Button({ nav.pick(Tab.Settings) }, Modifier.remembersFocus("settings", first = true)) { Text("Open Settings") }

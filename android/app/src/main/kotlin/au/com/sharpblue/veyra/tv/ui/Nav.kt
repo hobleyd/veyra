@@ -28,18 +28,11 @@ import au.com.sharpblue.veyra.tv.core.SyncItem
 val LocalGraph = staticCompositionLocalOf<Graph> { error("no graph") }
 val LocalNav = staticCompositionLocalOf<Nav> { error("no nav") }
 
-enum class Tab(val title: String) { Library("Library"), Server("Server"), Search("Search"), Sync("Sync"), Settings("Settings") }
+/** Library is the server's: a TV has no room for a second one of what's synced. */
+enum class Tab(val title: String) { Library("Library"), Search("Search"), Sync("Sync"), Settings("Settings") }
 
 sealed interface Screen {
     data class Root(val tab: Tab) : Screen
-    // On the TV
-    data class LibraryItems(val kind: String, val title: String) : Screen
-    data class LibraryItemSongs(val item: SyncItem) : Screen
-    data object LibraryArtists : Screen
-    data class LibraryArtist(val artist: Artist) : Screen
-    data object LibraryAlbums : Screen
-    data class LibraryAlbum(val album: Album) : Screen
-    data object LibrarySongs : Screen
     // On the server
     data object ServerArtists : Screen
     data class ServerArtist(val artist: Artist) : Screen

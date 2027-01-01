@@ -129,7 +129,7 @@ class RemoteControlTest {
 
     private fun openTab(name: String) {
         waitFor("something to have the focus") { rule.onAllNodes(isFocused()).fetchSemanticsNodes().isNotEmpty() }
-        val order = listOf("Library", "Server", "Search", "Sync", "Settings")
+        val order = listOf("Library", "Search", "Sync", "Settings")
         repeat(8) { if (order.none(::onTab)) press(Key.DirectionLeft) }
         val at = order.indexOfFirst(::onTab)
         if (at < 0) { picture("failed"); throw AssertionError("couldn't reach the tabs. Focus is on ${focus()}") }
@@ -160,7 +160,7 @@ class RemoteControlTest {
 
     @Test fun playsAnAlbumAndComesBackToIt() {
         connect()
-        openTab("Server")
+        openTab("Library")
         waitForFocus("Artists")
         picture("server")
         go(Key.DirectionDown, "Albums")
@@ -199,7 +199,7 @@ class RemoteControlTest {
 
     @Test fun songsFollowOnAndAreCountedAsPlayed() {
         connect()
-        openTab("Server")
+        openTab("Library")
         go(Key.DirectionDown, "Albums")
         press(Key.DirectionCenter)
         waitForFocus("Parallel Lines")
@@ -223,7 +223,7 @@ class RemoteControlTest {
 
     @Test fun skippingKeepsPlaying() {
         connect()
-        openTab("Server")
+        openTab("Library")
         go(Key.DirectionDown, "Playlists")
         press(Key.DirectionCenter)
         waitForFocus("Car Mix")
@@ -246,7 +246,7 @@ class RemoteControlTest {
 
     @Test fun holdingASongOffersMore() {
         connect()
-        openTab("Server")
+        openTab("Library")
         go(Key.DirectionDown, "Playlists")
         press(Key.DirectionCenter)
         waitForFocus("Car Mix")
@@ -279,12 +279,10 @@ class RemoteControlTest {
         openTab("Sync")
         waitForText("2 songs on this TV")
         picture("sync")
-        openTab("Library")
-        waitForText("2 songs")
-        picture("library")
-        go(Key.DirectionDown, "Songs")
-        press(Key.DirectionCenter)
-        waitForFocus("Shuffle")
+        // Back to the album, still open in Search: its songs play from the TV now.
+        openTab("Search")
+        waitForFocus("Synced")
+        go(Key.DirectionRight, "Once in a Lifetime")
         press(Key.DirectionCenter)
         waitFor("a downloaded song") { graph.player.current?.isDownloaded == true && graph.player.isPlaying }
         waitFor("its waveform") { graph.player.analysis != null }
@@ -307,7 +305,7 @@ class RemoteControlTest {
         go(Key.DirectionDown, "Echoes")
         press(Key.DirectionCenter)
         waitFor("the effect") { graph.settings.effect.name == "echoes" }
-        openTab("Server")
+        openTab("Library")
         go(Key.DirectionDown, "Albums")
         press(Key.DirectionCenter)
         waitForFocus("Parallel Lines")
@@ -369,7 +367,7 @@ class RemoteControlTest {
 
     @Test fun makesASmartList() {
         connect()
-        openTab("Server")
+        openTab("Library")
         go(Key.DirectionDown, "Smart Lists")
         press(Key.DirectionCenter)
         waitForText("Looked up again")

@@ -97,7 +97,7 @@ fun SyncScreen() {
                 itemsIndexed(s.errors) { _, e -> Note(e) }
             }
             item { SectionTitle("Syncing to this TV") }
-            if (items.isEmpty()) item { Note("Nothing is set to sync. Open an album, artist, playlist or smart list on the Server tab and pick Sync to TV.") }
+            if (items.isEmpty()) item { Note("Nothing is set to sync. Open an album, artist, playlist or smart list in Library and pick Sync to TV.") }
             itemsIndexed(items, key = { _, it -> it.id }) { _, item ->
                 Line("${item.id}", item.name, item.detail, subtitleColor = if (item.error != null) MaterialTheme.colorScheme.error else dim,
                      leading = { Cover(item, Modifier.size(44.dp), if (item.kind == "smart") Icons.Default.AutoAwesome else Icons.Default.MusicNote) }) { removing = item }
