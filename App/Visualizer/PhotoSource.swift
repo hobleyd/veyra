@@ -1,8 +1,9 @@
 import Photos
 import UIKit
 
-/// Random photos for the slideshow, from the iPhone's photo library, a
-/// Jellyfin server, or both.
+/// Photos for the slideshow, from the iPhone's photo library, a Jellyfin
+/// server, both, or an Immich server: at random, or to go with the song
+/// that's playing (its year, or what its title and lyrics mention).
 @MainActor
 final class PhotoSource {
     struct Album: Identifiable {
@@ -16,26 +17,42 @@ final class PhotoSource {
         var albumID: String?
         var jellyfinAlbum: String?
         var login: JellyfinLogin?
+        var immich: ImmichKey?
+        var immichAlbum: String?
+        var match: PhotoMatch = .off
 
         /// What the settings say.
         @MainActor static var current: Choice {
             let settings = VisualizerSettings.shared
+            let key = ImmichKey.savedKey()
+            let immich = settings.immichAddress.isEmpty || key.isEmpty ? nil : ImmichKey(url: settings.immichAddress, key: key)
             return Choice(place: settings.photoPlace, albumID: settings.albumID,
-                          jellyfinAlbum: settings.jellyfinAlbum, login: JellyfinAccount.shared.login)
+                          jellyfinAlbum: settings.jellyfinAlbum, login: JellyfinAccount.shared.login,
+                          immich: immich, immichAlbum: settings.immichAlbum, match: settings.photoMatch)
         }
     }
 
     private let account: JellyfinAccount
+    private let playing: () -> Song?
+    private let lyricsOf: (Song) async -> [String]
     private var choice = Choice()
-    /// Ids of the next photos from Jellyfin.
+    /// Ids of the next photos from Jellyfin or Immich, last first.
     private var ids: [String] = []
+    /// What `ids` and `assets` were chosen for: the song when they go with it.
+    private var dealtFor: String?
+    /// Photos from a server shown lately, so a song's best matches don't come round again and again.
+    private var shown: [String] = []
 
     private var assets: PHFetchResult<PHAsset>?
     private var deck = ShuffleDeck(count: 0)
     private var skipsScreenshots = true
 
-    init(account: JellyfinAccount? = nil) {
+    init(account: JellyfinAccount? = nil, playing: (() -> Song?)? = nil, lyrics: ((Song) async -> [String])? = nil) {
         self.account = account ?? .shared
+        self.playing = playing ?? { Player.shared.current }
+        lyricsOf = lyrics ?? { song in
+            (try? await EngineMusicService.shared.lyrics(for: song).lines.map(\.text)) ?? []
+        }
     }
 
     static var isAllowed: Bool {
@@ -71,18 +88,50 @@ final class PhotoSource {
         self.choice = choice
         ids = []
         assets = nil
-        if choice.place.includesIPhone { open(albumID: choice.albumID) }
+        dealtFor = nil
+        if choice.place.includesIPhone { open(albumID: choice.albumID, year: nil) }
+    }
+
+    /// The song the photos are to go with, if they are: for its year, one
+    /// that has a year; for its words, only from Immich.
+    private var matching: Song? {
+        guard let song = playing() else { return nil }
+        switch choice.match {
+        case .off: return nil
+        case .year: return song.year == nil ? nil : song
+        case .words: return choice.place.includesImmich ? song : nil
+        }
+    }
+
+    /// Starts again when the song the photos go with changes.
+    private func follow() {
+        let now = matching?.id
+        guard now != dealtFor else { return }
+        dealtFor = now
+        ids = []
+        if choice.place.includesIPhone {
+            let year = choice.match == .year ? matching?.year : nil
+            open(albumID: choice.albumID, year: year)
+            // None from that year: any will do.
+            if year != nil, assets?.count == 0 { open(albumID: choice.albumID, year: nil) }
+        }
     }
 
     /// Opens an album, or the whole library for nil (or an album that has
-    /// since been deleted).
-    private func open(albumID: String?) {
+    /// since been deleted), only photos taken in `year` if it's given.
+    private func open(albumID: String?, year: Int?) {
         guard Self.isAllowed else { return }
         let album = albumID.flatMap {
             PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [$0], options: nil).firstObject
         }
-        let result = album.map { PHAsset.fetchAssets(in: $0, options: nil) }
-            ?? PHAsset.fetchAssets(with: .image, options: nil)
+        var options: PHFetchOptions?
+        if let year, let start = Calendar.current.date(from: DateComponents(year: year)),
+           let end = Calendar.current.date(from: DateComponents(year: year + 1)) {
+            options = PHFetchOptions()
+            options?.predicate = NSPredicate(format: "creationDate >= %@ AND creationDate < %@", start as NSDate, end as NSDate)
+        }
+        let result = album.map { PHAsset.fetchAssets(in: $0, options: options) }
+            ?? PHAsset.fetchAssets(with: .image, options: options)
         assets = result
         deck = ShuffleDeck(count: result.count)
         // Screenshots are clutter in the whole library, but in an album
@@ -92,9 +141,11 @@ final class PhotoSource {
 
     /// The next photo, or nil if there are none (or none that will load).
     func next() async -> CGImage? {
+        follow()
         switch choice.place {
         case .iPhone: return await nextOnIPhone()
         case .jellyfin: return await nextOnJellyfin()
+        case .immich: return await nextOnImmich()
         case .both:
             // Either does for the other when it has none.
             if Bool.random() {
@@ -110,7 +161,11 @@ final class PhotoSource {
         guard let login = choice.login else { return nil }
         for _ in 0..<3 {
             do {
-                if ids.isEmpty { ids = try await account.service.jellyfinRandom(login, album: choice.jellyfinAlbum) }
+                if ids.isEmpty {
+                    let year = choice.match == .year ? matching?.year : nil
+                    if let year { ids = try await account.service.jellyfinRandom(login, album: choice.jellyfinAlbum, year: year) }
+                    if ids.isEmpty { ids = try await account.service.jellyfinRandom(login, album: choice.jellyfinAlbum, year: nil) }
+                }
                 guard let id = ids.popLast() else { return nil }
                 let data = try await account.service.jellyfinPhoto(login, id: id)
                 if let image = UIImage(data: data), let upright = await Self.upright(image) { return upright }
@@ -120,6 +175,54 @@ final class PhotoSource {
             }
         }
         return nil
+    }
+
+    private func nextOnImmich() async -> CGImage? {
+        guard let immich = choice.immich else { return nil }
+        let service = account.service
+        for _ in 0..<3 {
+            do {
+                if ids.isEmpty { ids = try await immichDeck(immich).reversed() }
+                guard let id = ids.popLast() else { return nil }
+                shown.removeAll { $0 == id }
+                shown.append(id)
+                if shown.count > 300 { shown.removeFirst(shown.count - 300) }
+                let data = try await service.immichPhoto(immich, id: id)
+                if let image = UIImage(data: data), let upright = await Self.upright(image) { return upright }
+            } catch {
+                // A key that doesn't work won't next time either.
+                if (error as? EngineError)?.code == 401 { return nil }
+            }
+        }
+        return nil
+    }
+
+    /// The next photos from Immich, in order: random ones, or ones from the
+    /// song's year, or the song's matches taking turns with random ones.
+    private func immichDeck(_ immich: ImmichKey) async throws -> [String] {
+        let service = account.service
+        let album = choice.immichAlbum
+        let random = { try await service.immichRandom(immich, album: album, year: nil) }
+        guard let song = matching else { return try await random() }
+        if choice.match == .year {
+            let found = try await service.immichRandom(immich, album: album, year: song.year)
+            return found.isEmpty ? try await random() : found
+        }
+        let lyrics = await lyricsOf(song)
+        let matches = (try? await service.immichMatches(immich, title: song.title, lyrics: lyrics, album: album, shown: shown)) ?? []
+        return Self.mixed(matches, try await random())
+    }
+
+    /// Matches taking turns with others, so a poor match isn't all there is.
+    static func mixed(_ matches: [String], _ others: [String]) -> [String] {
+        var rest = others.filter { !matches.contains($0) }.makeIterator()
+        var out: [String] = []
+        for id in matches {
+            out.append(id)
+            if let other = rest.next() { out.append(other) }
+        }
+        while let other = rest.next() { out.append(other) }
+        return out
     }
 
     private func nextOnIPhone() async -> CGImage? {

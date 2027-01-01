@@ -2,6 +2,8 @@
 
 use crate::error::{Error, Result};
 use crate::transport::Transport;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -123,7 +125,7 @@ impl Transport for FakeServer {
         Ok(ct)
     }
 
-    fn signed(&self, url: &str, _: &str, _: Option<&str>, _: u64) -> Result<(u16, Vec<u8>)> {
+    fn signed(&self, url: &str, _: (&str, &str), _: Option<&str>, _: u64) -> Result<(u16, Vec<u8>)> {
         Err(Error::new(format!("no fake reply for {url}")))
     }
 }
@@ -154,5 +156,57 @@ impl TempDir {
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A server on this computer that answers by path, and keeps the requests
+/// (first line, the login header, and what was posted).
+pub struct LocalServer {
+    pub url: String,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+pub fn local_server(answer: impl Fn(&str) -> (u16, Vec<u8>) + Send + 'static) -> LocalServer {
+    local_server_by_body(move |path, _| answer(path))
+}
+
+/// The same, answering by the path and what was posted.
+pub fn local_server_by_body(answer: impl Fn(&str, &str) -> (u16, Vec<u8>) + Send + 'static) -> LocalServer {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (mut first, mut auth, mut length) = (String::new(), String::new(), 0);
+            reader.read_line(&mut first).unwrap();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let Some((name, value)) = line.trim().split_once(": ") else { break };
+                match name.to_ascii_lowercase().as_str() {
+                    "authorization" | "x-api-key" => auth = value.into(),
+                    "content-length" => length = value.parse().unwrap(),
+                    _ => {}
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let path = first.split(' ').nth(1).unwrap();
+            log.lock().unwrap().push(format!("{} | {auth} | {}", first.trim(), String::from_utf8_lossy(&body)));
+            let (status, body) = answer(path, &String::from_utf8_lossy(&body));
+            let to = if status == 302 { "location: /elsewhere\r\n" } else { "" };
+            let _ = write!(stream, "HTTP/1.1 {status} X\r\n{to}content-length: {}\r\nconnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(&body);
+        }
+    });
+    LocalServer { url, seen }
+}
+
+impl LocalServer {
+    pub fn seen(&self) -> Vec<String> {
+        self.seen.lock().unwrap().clone()
     }
 }

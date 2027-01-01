@@ -23,11 +23,12 @@ pub trait Transport: Send + Sync {
         progress: &mut dyn FnMut(u64),
     ) -> Result<Option<String>>;
 
-    /// A request that carries a login in its `Authorization` header. It never
-    /// follows a redirect, which could take the login somewhere else, and
-    /// answers with the HTTP status whatever it is. Fails on a body of more
-    /// than `limit` bytes. `post` is the JSON to send; `None` makes it a GET.
-    fn signed(&self, url: &str, authorization: &str, post: Option<&str>, limit: u64) -> Result<(u16, Vec<u8>)>;
+    /// A request that carries a login in a header: `(name, value)`, such as
+    /// `Authorization` or Immich's `x-api-key`. It never follows a redirect,
+    /// which could take the login somewhere else, and answers with the HTTP
+    /// status whatever it is. Fails on a body of more than `limit` bytes.
+    /// `post` is the JSON to send; `None` makes it a GET.
+    fn signed(&self, url: &str, login: (&str, &str), post: Option<&str>, limit: u64) -> Result<(u16, Vec<u8>)>;
 }
 
 pub struct HttpTransport {
@@ -124,18 +125,44 @@ impl Transport for HttpTransport {
         Ok(content_type)
     }
 
-    fn signed(&self, url: &str, authorization: &str, post: Option<&str>, limit: u64) -> Result<(u16, Vec<u8>)> {
+    fn signed(&self, url: &str, (name, value): (&str, &str), post: Option<&str>, limit: u64) -> Result<(u16, Vec<u8>)> {
         let mut resp = match post {
             Some(json) => self
                 .signed
                 .post(url)
-                .header("authorization", authorization)
+                .header(name, value)
                 .header("content-type", "application/json")
                 .send(json),
-            None => self.signed.get(url).header("authorization", authorization).call(),
+            None => self.signed.get(url).header(name, value).call(),
         }
         .map_err(http_error)?;
         let body = resp.body_mut().with_config().limit(limit).read_to_vec().map_err(http_error)?;
         Ok((resp.status().as_u16(), body))
+    }
+}
+
+/// `photos.example.com/` → `https://photos.example.com`, for a server that's
+/// to be sent a login: refuses anything that would send it in the clear.
+/// (Plain http works to this device itself, for the tests.) `service` names
+/// the server in what's said.
+pub fn secure_address(address: &str, service: &str) -> Result<String> {
+    let address = address.trim();
+    let example = service.to_ascii_lowercase();
+    let bad = || Error::new(format!("That isn't a server's address. It should look like https://{example}.example.com."));
+    let (scheme, rest) = address.split_once("://").unwrap_or(("https", address));
+    let rest = rest.trim_end_matches('/');
+    if rest.is_empty() || rest.contains(|c: char| c.is_whitespace() || c.is_control() || "@?#\\%".contains(c)) {
+        return Err(bad());
+    }
+    let url = format!("{}://{rest}", scheme.to_ascii_lowercase());
+    let parsed: ureq::http::Uri = url.parse().map_err(|_| bad())?;
+    let host = parsed.host().ok_or_else(bad)?;
+    match parsed.scheme_str() {
+        Some("https") => Ok(url),
+        Some("http") if ["127.0.0.1", "localhost", "[::1]"].contains(&host) => Ok(url),
+        Some("http") => Err(Error::new(format!(
+            "Veyra only connects to {service} over https. With http, anyone on the network could copy the login and see your photos."
+        ))),
+        _ => Err(bad()),
     }
 }

@@ -37,7 +37,7 @@ import au.com.sharpblue.veyra.tv.core.DamagedSong
 import au.com.sharpblue.veyra.tv.core.Effect
 import au.com.sharpblue.veyra.tv.core.EngineException
 import au.com.sharpblue.veyra.tv.core.Format
-import au.com.sharpblue.veyra.tv.core.JellyfinAlbum
+import au.com.sharpblue.veyra.tv.core.PhotoAlbum
 import au.com.sharpblue.veyra.tv.core.JellyfinCode
 import au.com.sharpblue.veyra.tv.core.PhotoMatch
 import au.com.sharpblue.veyra.tv.core.PhotoPlace
@@ -45,8 +45,6 @@ import au.com.sharpblue.veyra.tv.core.Settings
 import au.com.sharpblue.veyra.tv.core.Storage
 import au.com.sharpblue.veyra.tv.core.SyncItem
 import au.com.sharpblue.veyra.tv.core.tidyAddress
-import au.com.sharpblue.veyra.tv.slideshow.Immich
-import au.com.sharpblue.veyra.tv.slideshow.ImmichAlbum
 import au.com.sharpblue.veyra.tv.slideshow.PhotoSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -227,7 +225,7 @@ private fun Jellyfin(settings: Settings) {
     var said by remember { mutableStateOf<String?>(null) }
     var code by remember { mutableStateOf<JellyfinCode?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var albums by remember { mutableStateOf<List<JellyfinAlbum>>(emptyList()) }
+    var albums by remember { mutableStateOf<List<PhotoAlbum>>(emptyList()) }
     val login = settings.jellyfin
     LaunchedEffect(login) {
         albums = emptyList()
@@ -289,15 +287,16 @@ private fun Jellyfin(settings: Settings) {
 
 private fun androidx.compose.foundation.lazy.LazyListScope.immich(settings: Settings) {
     item {
+        val music = LocalGraph.current.music
         val scope = rememberCoroutineScope()
         var url by remember { mutableStateOf(settings.immichUrl) }
         var key by remember { mutableStateOf(settings.immichKey) }
-        var albums by remember { mutableStateOf<List<ImmichAlbum>>(emptyList()) }
+        var albums by remember { mutableStateOf<List<PhotoAlbum>>(emptyList()) }
         var said by remember { mutableStateOf<String?>(null) }
         fun load() = scope.launch {
             if (settings.immichUrl.isEmpty() || settings.immichKey.isEmpty()) return@launch
             said = "Connecting…"
-            said = runCatching { Immich(settings.immichUrl, settings.immichKey).albums() }
+            said = runCatching { music.immichAlbums(settings.immichUrl, settings.immichKey) }
                 .fold({ albums = it; "Connected" }, { it.message ?: "Couldn't reach Immich." })
         }
         LaunchedEffect(Unit) { load() }
@@ -313,7 +312,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.immich(settings: Sett
                 load()
             }
             ChoiceLine("immichAlbum", "Album", settings.immichAlbum, listOf(null) + albums.map { it.id },
-                       { id -> if (id == null) "All photos" else albums.firstOrNull { it.id == id }?.albumName ?: "Chosen album" }) { settings.saveImmichAlbum(it) }
+                       { id -> if (id == null) "All photos" else albums.firstOrNull { it.id == id }?.name ?: "Chosen album" }) { settings.saveImmichAlbum(it) }
             Note((said?.let { "${it.trimEnd('.')}. " } ?: "") + "Veyra only connects over https. Make a key in Immich under Account Settings → API Keys, with asset.read, asset.view and album.read.")
         }
     }

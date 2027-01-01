@@ -211,4 +211,4 @@ object Collection {
 
 /** A Quick Connect code to show, and what the engine needs to see if it's been approved. */
 @Serializable data class JellyfinCode(val code: String, val waiting: JsonObject)
-@Serializable data class JellyfinAlbum(val id: String, val name: String)
+@Serializable data class PhotoAlbum(val id: String, val name: String)

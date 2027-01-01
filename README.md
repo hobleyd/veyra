@@ -27,7 +27,11 @@ plays anywhere, including in the car through CarPlay. There's an Android TV vers
   psychedelic effects that follow the bass, middle and treble, and change on the beat. Open it from
   Now Playing, or have it open by itself when music starts (Settings → Photo Slideshow, which also
   picks the album, effect and strength). Tap it for controls. The photos can be the iPhone's, a
-  [Jellyfin](https://jellyfin.org) server's, or both (see "Photos from Jellyfin").
+  [Jellyfin](https://jellyfin.org) server's, or both (see "Photos from Jellyfin"), or an
+  [Immich](https://immich.app) server's, over https, with an API key that only needs asset.read,
+  asset.view and album.read. **Match the song** picks photos taken the year the song came out, or,
+  from Immich, photos like the song's title and the things its lyrics mention, found by Immich's
+  smart search, taking turns with random ones.
 - **Lyrics (experimental).** The slideshow shows each line as it's sung. Time-synced lyrics come from
   the song's own file or [LRCLIB](https://lrclib.net); failing that, the iPhone transcribes the
   downloaded song, marked auto-generated. Each song is done once and kept on the phone (the
@@ -62,7 +66,8 @@ plays anywhere, including in the car through CarPlay. There's an Android TV vers
     core/src/
       subsonic.rs, transport.rs   the server's API (HTTP behind a trait, so it can be faked)
       db/                         the phone's library in SQLite, with numbered migrations
-      jellyfin.rs                 photos for the slideshow, from a Jellyfin server
+      jellyfin.rs, immich.rs      photos for the slideshow, from a Jellyfin or Immich server
+      song_words.rs               what to search Immich for, from a song's title and lyrics
       smart.rs                    smart lists
       sync.rs                     downloads, analysis pass, clean-up
       analysis/                   loudness + waveform (Apple's decoders, symphonia fallback)
@@ -176,11 +181,8 @@ Building needs Rust (via rustup), Android Studio, and from its SDK Manager Andro
 It does what the iPhone app does, from the same engine, with these differences:
 
 - **Slideshow pictures** are album covers, the photos on the TV, or those of your own Jellyfin
-  (see "Photos from Jellyfin") or [Immich](https://immich.app) server (Settings → Photo
-  Slideshow), since a TV can't see the iPhone's photos. Immich has to be on https too, and its
-  key is never sent anywhere else. **Match the song** there picks photos taken the year the song
-  came out, or, from Immich, photos like the song's title and the things its lyrics mention, found
-  by Immich's smart search.
+  (see "Photos from Jellyfin") or Immich server (Settings → Photo Slideshow), since a TV can't
+  see the iPhone's photos. Match the song works as on the iPhone.
 - **Lyrics** come from the song's file or LRCLIB only; the TV doesn't transcribe songs.
 - Each has its own library, settings, smart lists and shuffle cycles. Nothing passes between the
   phone and the TV.

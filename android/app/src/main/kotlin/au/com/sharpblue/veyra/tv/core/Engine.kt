@@ -122,10 +122,21 @@ class MusicService(dataDir: File, private val io: CoroutineDispatcher = Dispatch
     suspend fun jellyfinStart(url: String, device: String): JellyfinCode = call("jellyfin_start", "url" to url, "device" to device)
     /** The login once the code is approved, or null. Never an administrator's. */
     suspend fun jellyfinCheck(code: JellyfinCode): JsonObject? = call<JsonElement>("jellyfin_check", "waiting" to code.waiting, "allowAdmin" to false) as? JsonObject
-    suspend fun jellyfinAlbums(login: JsonObject): List<JellyfinAlbum> = call("jellyfin_albums", "login" to login)
+    suspend fun jellyfinAlbums(login: JsonObject): List<PhotoAlbum> = call("jellyfin_albums", "login" to login)
     suspend fun jellyfinRandom(login: JsonObject, album: String?, count: Int = 50, year: Int? = null): List<String> =
         call("jellyfin_random", "login" to login, "album" to album, "count" to count, "year" to year)
     suspend fun jellyfinPhoto(login: JsonObject, id: String): ByteArray =
         Base64.decode(call<String>("jellyfin_photo", "login" to login, "id" to id), Base64.DEFAULT)
     suspend fun jellyfinSignOut(login: JsonObject) = run("jellyfin_sign_out", "login" to login)
+
+    // Photos from Immich. The engine checks the address is https and keeps the key to it.
+    private fun immich(url: String, key: String) = JsonObject(mapOf("url" to JsonPrimitive(url), "key" to JsonPrimitive(key)))
+    suspend fun immichAlbums(url: String, key: String): List<PhotoAlbum> = call("immich_albums", "immich" to immich(url, key))
+    suspend fun immichRandom(url: String, key: String, album: String?, count: Int = 50, year: Int? = null): List<String> =
+        call("immich_random", "immich" to immich(url, key), "album" to album, "count" to count, "year" to year)
+    /** Photos like the song's title and the things its lyrics mention, leaving out [shown]. */
+    suspend fun immichMatches(url: String, key: String, title: String, lyrics: List<String>, album: String?, shown: List<String>): List<String> =
+        call("immich_matches", "immich" to immich(url, key), "title" to title, "lyrics" to lyrics, "album" to album, "shown" to shown)
+    suspend fun immichPhoto(url: String, key: String, id: String): ByteArray =
+        Base64.decode(call<String>("immich_photo", "immich" to immich(url, key), "id" to id), Base64.DEFAULT)
 }

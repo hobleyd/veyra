@@ -4,7 +4,7 @@ import SwiftUI
 struct JellyfinSection: View {
     @ObservedObject private var account = JellyfinAccount.shared
     @ObservedObject private var settings = VisualizerSettings.shared
-    @State private var albums: [JellyfinAlbum] = []
+    @State private var albums: [PhotoAlbum] = []
     @State private var problem: String?
 
     var body: some View {

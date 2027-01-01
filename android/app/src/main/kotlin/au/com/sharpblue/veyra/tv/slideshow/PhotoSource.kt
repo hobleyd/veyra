@@ -17,77 +17,14 @@ import au.com.sharpblue.veyra.tv.core.Settings
 import au.com.sharpblue.veyra.tv.core.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonPrimitive
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-@Serializable data class ImmichAlbum(val id: String, val albumName: String, val assetCount: Int = 0)
-@Serializable private data class ImmichAsset(val id: String)
-@Serializable private data class ImmichFound(val assets: ImmichAssets)
-@Serializable private data class ImmichAssets(val items: List<ImmichAsset>)
-
-/**
- * Random photos from an Immich server (immich.app), by its public API. The
- * key only goes over https, and only to the address given: a redirect, which
- * could take it somewhere else, isn't followed. (Plain http works to this
- * device itself, for the tests.)
- */
-class Immich(private val url: String, private val key: String) {
-    private val json = Json { ignoreUnknownKeys = true }
-
-    private fun ask(path: String, body: String? = null): ByteArray {
-        val address = url.toHttpUrlOrNull() ?: throw IOException("That isn't a server's address. It should look like https://immich.example.com.")
-        if (!address.isHttps && address.host !in listOf("127.0.0.1", "localhost", "::1"))
-            throw IOException("Veyra only connects to Immich over https. With http, anyone on the network could copy the key and see your photos.")
-        val request = Request.Builder().url("$url/api/$path").header("x-api-key", key).header("Accept", "*/*")
-        if (body != null) request.post(body.toRequestBody("application/json".toMediaType()))
-        keyed.newCall(request.build()).execute().use { r ->
-            if (r.code == 401 || r.code == 403) throw IOException("Immich refused the key. It needs asset.read, asset.view and album.read.")
-            if (r.isRedirect) throw IOException("The server sent Veyra to another address. Enter the address Immich itself is at.")
-            if (!r.isSuccessful) throw IOException("Immich answered HTTP ${r.code}.")
-            return r.body?.bytes() ?: ByteArray(0)
-        }
-    }
-
-    suspend fun albums(): List<ImmichAlbum> = withContext(Dispatchers.IO) {
-        json.decodeFromString<List<ImmichAlbum>>(String(ask("albums"))).sortedBy { it.albumName.lowercase() }
-    }
-
-    private fun filters(album: String?, year: Int? = null) = buildString {
-        append(""""type":"IMAGE"""")
-        if (album != null) append(""","albumIds":[${JsonPrimitive(album)}]""")
-        if (year != null) append(""","takenAfter":"$year-01-01T00:00:00.000Z","takenBefore":"${year + 1}-01-01T00:00:00.000Z"""")
-    }
-
-    /** Photos at random, all taken in [year] if it's given. */
-    suspend fun random(count: Int, album: String?, year: Int? = null): List<String> = withContext(Dispatchers.IO) {
-        json.decodeFromString<List<ImmichAsset>>(String(ask("search/random", """{${filters(album, year)},"size":$count}"""))).map { it.id }
-    }
-
-    /** The photos that look most like [query] describes, best first, by Immich's smart search. */
-    suspend fun search(query: String, count: Int, album: String?): List<String> = withContext(Dispatchers.IO) {
-        val body = """{${filters(album)},"query":${JsonPrimitive(query)},"size":$count}"""
-        json.decodeFromString<ImmichFound>(String(ask("search/smart", body))).assets.items.map { it.id }
-    }
-
-    /** About 1440 pixels, and the right way up. */
-    suspend fun picture(id: String): ByteArray = withContext(Dispatchers.IO) { ask("assets/$id/thumbnail?size=preview") }
-
-    companion object {
-        /** For album covers, which carry no key. */
-        val client: OkHttpClient = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build()
-        private val keyed = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
-    }
-}
+/** For album covers, which carry no key. */
+private val coverClient: OkHttpClient = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build()
 
 /** Pictures for the slideshow, from wherever the settings say. */
 class PhotoSource(
@@ -145,35 +82,23 @@ class PhotoSource(
     }
 
     private suspend fun immich(): ByteArray? {
-        if (settings.immichUrl.isEmpty()) return null
-        val immich = Immich(settings.immichUrl, settings.immichKey)
+        val (url, key) = settings.immichUrl to settings.immichKey
+        if (url.isEmpty()) return null
         val album = settings.immichAlbum
         val song = matching
         val id = dealt {
             when {
-                song == null -> immich.random(50, album)
-                settings.photoMatch == PhotoMatch.Year -> immich.random(50, album, song.year).ifEmpty { immich.random(50, album) }
-                else -> mixed(matches(immich, song, album), immich.random(50, album))
+                song == null -> music.immichRandom(url, key, album)
+                settings.photoMatch == PhotoMatch.Year ->
+                    music.immichRandom(url, key, album, year = song.year).ifEmpty { music.immichRandom(url, key, album) }
+                else -> {
+                    val lyrics = runCatching { lyricsOf(song) }.getOrDefault(emptyList())
+                    val matches = runCatching { music.immichMatches(url, key, song.title, lyrics, album, shown.toList()) }.getOrDefault(emptyList())
+                    mixed(matches, music.immichRandom(url, key, album))
+                }
             }
         }
-        return id?.let { immich.picture(it) }
-    }
-
-    /**
-     * The photos most like the song's title, then those most like each thing
-     * its lyrics mention, leaving out any shown lately. Only the first few of
-     * each: the search always answers, however poor its best guesses.
-     */
-    private suspend fun matches(immich: Immich, song: Song, album: String?): List<String> {
-        val lyrics = runCatching { lyricsOf(song) }.getOrDefault(emptyList())
-        val searches = listOfNotNull(SongWords.title(song.title)?.let { it to TITLE_MATCHES }) +
-            SongWords.picturable(lyrics).map { it to WORD_MATCHES }
-        val found = LinkedHashSet<String>()
-        for ((query, count) in searches) {
-            runCatching { immich.search(query, count * 2, album) }.getOrNull()
-                ?.filter { it !in shown && it !in found }?.take(count)?.let(found::addAll)
-        }
-        return found.toList()
+        return id?.let { music.immichPhoto(url, key, it) }
     }
 
     /** Matches taking turns with others, so a poor match isn't all there is. */
@@ -239,14 +164,12 @@ class PhotoSource(
         lastCover = first.id
         runCatching {
             song.coverPath?.let { File(it).takeIf(File::exists)?.readBytes() }
-                ?: song.coverUrl?.let { url -> Immich.client.newCall(Request.Builder().url(url).build()).execute().use { if (it.isSuccessful) it.body?.bytes() else null } }
+                ?: song.coverUrl?.let { url -> coverClient.newCall(Request.Builder().url(url).build()).execute().use { if (it.isSuccessful) it.body?.bytes() else null } }
         }.getOrNull()
     }
 
     companion object {
         private const val SHOWN_KEPT = 300
-        private const val TITLE_MATCHES = 5
-        private const val WORD_MATCHES = 3
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
         fun allowed(context: Context) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     }

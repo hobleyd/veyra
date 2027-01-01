@@ -50,27 +50,8 @@ pub struct Album {
     pub name: String,
 }
 
-/// `photos.example.com/` → `https://photos.example.com`. Refuses anything
-/// that would send the login in the clear.
 fn tidy(address: &str) -> Result<String> {
-    let address = address.trim();
-    let bad = || Error::new("That isn't a server's address. It should look like https://jellyfin.example.com.");
-    let (scheme, rest) = address.split_once("://").unwrap_or(("https", address));
-    let rest = rest.trim_end_matches('/');
-    if rest.is_empty() || rest.contains(|c: char| c.is_whitespace() || c.is_control() || "@?#\\%".contains(c)) {
-        return Err(bad());
-    }
-    let url = format!("{}://{rest}", scheme.to_ascii_lowercase());
-    let parsed: ureq::http::Uri = url.parse().map_err(|_| bad())?;
-    let host = parsed.host().ok_or_else(bad)?;
-    match parsed.scheme_str() {
-        Some("https") => Ok(url),
-        Some("http") if ["127.0.0.1", "localhost", "[::1]"].contains(&host) => Ok(url),
-        Some("http") => Err(Error::new(
-            "Veyra only signs in to Jellyfin over https. With http, anyone on the network could copy the login and see your photos.",
-        )),
-        _ => Err(bad()),
-    }
+    crate::transport::secure_address(address, "Jellyfin")
 }
 
 /// Ids go into addresses, so they're held to what Jellyfin's look like.
@@ -130,7 +111,7 @@ pub fn start(http: &dyn Transport, address: &str, device: &str) -> Result<(Strin
     getrandom::fill(&mut random).map_err(|e| Error::new(format!("no random numbers: {e}")))?;
     // New each time, so signing in again doesn't inherit anything.
     let device_id: String = random.iter().map(|b| format!("{b:02x}")).collect();
-    let (status, body) = http.signed(&format!("{url}/QuickConnect/Initiate"), &authorization(device, &device_id, None), Some(""), JSON_LIMIT)?;
+    let (status, body) = http.signed(&format!("{url}/QuickConnect/Initiate"), ("authorization", &authorization(device, &device_id, None)), Some(""), JSON_LIMIT)?;
     if status == 401 {
         return Err(Error::new("Quick Connect is turned off on that server. Turn it on in Jellyfin under Dashboard → General."));
     }
@@ -164,7 +145,7 @@ impl Waiting {
         // (It came back from the app, so it's checked again.)
         let url = tidy(&self.url)?;
         let auth = authorization(&self.device, &self.device_id, None);
-        let (status, body) = http.signed(&format!("{url}/QuickConnect/Connect?secret={}", encoded(&self.secret)), &auth, None, JSON_LIMIT)?;
+        let (status, body) = http.signed(&format!("{url}/QuickConnect/Connect?secret={}", encoded(&self.secret)), ("authorization", &auth), None, JSON_LIMIT)?;
         if status == 404 {
             return Err(Error { code: Some(404), message: "The code ran out before it was approved. Try again.".into() });
         }
@@ -172,7 +153,7 @@ impl Waiting {
             return Ok(None);
         }
         let secret = serde_json::json!({ "Secret": self.secret }).to_string();
-        let (status, body) = http.signed(&format!("{url}/Users/AuthenticateWithQuickConnect"), &auth, Some(&secret), JSON_LIMIT)?;
+        let (status, body) = http.signed(&format!("{url}/Users/AuthenticateWithQuickConnect"), ("authorization", &auth), Some(&secret), JSON_LIMIT)?;
         let s: SignedIn = parse(&answer(status, body)?)?;
         let login = Login {
             url,
@@ -215,7 +196,7 @@ impl Login {
     fn ask(&self, http: &dyn Transport, path: &str, post: Option<&str>, limit: u64) -> Result<Vec<u8>> {
         let url = tidy(&self.url)?;
         let auth = authorization(&self.device, &self.device_id, Some(&self.token));
-        let (status, body) = http.signed(&format!("{url}/{path}"), &auth, post, limit)?;
+        let (status, body) = http.signed(&format!("{url}/{path}"), ("authorization", &auth), post, limit)?;
         answer(status, body)
     }
 
@@ -272,57 +253,12 @@ impl Login {
 mod tests {
     use super::*;
     use crate::transport::HttpTransport;
-    use std::io::{BufRead, BufReader, Read, Write};
-    use std::net::TcpListener;
-    use std::sync::{Arc, Mutex};
 
-    /// A server on this computer that answers by path, and keeps the requests
-    /// (first line and login, and what was posted).
-    struct Server {
-        url: String,
-        seen: Arc<Mutex<Vec<String>>>,
-    }
-
-    fn server(answer: impl Fn(&str) -> (u16, Vec<u8>) + Send + 'static) -> Server {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let log = seen.clone();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let (mut first, mut auth, mut length) = (String::new(), String::new(), 0);
-                reader.read_line(&mut first).unwrap();
-                loop {
-                    let mut line = String::new();
-                    reader.read_line(&mut line).unwrap();
-                    let Some((name, value)) = line.trim().split_once(": ") else { break };
-                    match name.to_ascii_lowercase().as_str() {
-                        "authorization" => auth = value.into(),
-                        "content-length" => length = value.parse().unwrap(),
-                        _ => {}
-                    }
-                }
-                let mut body = vec![0; length];
-                reader.read_exact(&mut body).unwrap();
-                let path = first.split(' ').nth(1).unwrap();
-                log.lock().unwrap().push(format!("{} | {auth} | {}", first.trim(), String::from_utf8_lossy(&body)));
-                let (status, body) = answer(path);
-                let to = if status == 302 { "location: /elsewhere\r\n" } else { "" };
-                let _ = write!(stream, "HTTP/1.1 {status} X\r\n{to}content-length: {}\r\nconnection: close\r\n\r\n", body.len());
-                let _ = stream.write_all(&body);
-            }
-        });
-        Server { url, seen }
-    }
+    use crate::testing::{local_server as server, LocalServer as Server};
 
     impl Server {
         fn login(&self) -> Login {
             Login { url: self.url.clone(), user: "tv".into(), device: "TV".into(), device_id: "d1".into(), token: "t0ken".into() }
-        }
-        fn seen(&self) -> Vec<String> {
-            self.seen.lock().unwrap().clone()
         }
     }
 

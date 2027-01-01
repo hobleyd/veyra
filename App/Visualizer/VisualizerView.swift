@@ -281,6 +281,24 @@ struct VisualizerSettingsView: View {
             }
 
             if settings.photoPlace.includesJellyfin { JellyfinSection() }
+            if settings.photoPlace.includesImmich { ImmichSection() }
+
+            Section {
+                Picker("Match the Song", selection: $settings.photoMatch) {
+                    ForEach(PhotoMatch.allCases) { Text($0.name).tag($0) }
+                }
+            } footer: {
+                switch settings.photoMatch {
+                case .off:
+                    Text("Photos come at random.")
+                case .words where settings.photoPlace.includesImmich:
+                    Text("Immich's smart search finds photos like the song's title and the things its lyrics mention, such as the sea or a church. They take turns with random ones.")
+                case .words:
+                    Text("Only Immich can search photos by what's in them, so these come at random. Choose Immich above, or The Song's Year.")
+                case .year:
+                    Text("Photos taken the year the song came out, or random ones if there are none from then.")
+                }
+            }
 
             Section {
                 Toggle("Show Lyrics", isOn: $settings.showsLyrics)

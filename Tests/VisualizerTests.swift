@@ -211,4 +211,10 @@ final class VisualizerTests: XCTestCase {
         XCTAssertNoThrow(try VisualizerRenderer.Pipelines(device: device))
         XCTAssertEqual(MemoryLayout<VisualizerUniforms>.size, 21 * MemoryLayout<Float>.size)
     }
+
+    @MainActor
+    func testSongMatchesTakeTurnsWithRandomPhotos() {
+        XCTAssertEqual(PhotoSource.mixed(["m1", "m2", "r1"], ["r1", "r2", "r3", "r4"]), ["m1", "r2", "m2", "r3", "r1", "r4"])
+        XCTAssertEqual(PhotoSource.mixed([], ["r1"]), ["r1"])
+    }
 }

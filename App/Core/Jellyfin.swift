@@ -1,16 +1,25 @@
 import Foundation
 import UIKit
 
-/// Photos from a Jellyfin server, over the engine (core/src/jellyfin.rs),
-/// which only signs in over https and sends a login nowhere but its server.
+/// Photos from a Jellyfin or Immich server, over the engine
+/// (core/src/jellyfin.rs, core/src/immich.rs), which only connects to them
+/// over https and sends a login or key nowhere but its server.
 protocol PhotoService: Sendable {
     func jellyfinStart(url: String, device: String) async throws -> JellyfinCode
     /// The login once the code has been approved; nil until then.
     func jellyfinCheck(_ code: JellyfinCode) async throws -> JellyfinLogin?
-    func jellyfinAlbums(_ login: JellyfinLogin) async throws -> [JellyfinAlbum]
-    func jellyfinRandom(_ login: JellyfinLogin, album: String?) async throws -> [String]
+    func jellyfinAlbums(_ login: JellyfinLogin) async throws -> [PhotoAlbum]
+    /// Taken in `year`, if it's given.
+    func jellyfinRandom(_ login: JellyfinLogin, album: String?, year: Int?) async throws -> [String]
     func jellyfinPhoto(_ login: JellyfinLogin, id: String) async throws -> Data
     func jellyfinSignOut(_ login: JellyfinLogin) async throws
+
+    func immichAlbums(_ immich: ImmichKey) async throws -> [PhotoAlbum]
+    /// Taken in `year`, if it's given.
+    func immichRandom(_ immich: ImmichKey, album: String?, year: Int?) async throws -> [String]
+    /// Photos like the song's title and the things its lyrics mention, leaving out `shown`.
+    func immichMatches(_ immich: ImmichKey, title: String, lyrics: [String], album: String?, shown: [String]) async throws -> [String]
+    func immichPhoto(_ immich: ImmichKey, id: String) async throws -> Data
 }
 
 /// A Quick Connect code to show, and what the engine needs to see whether
@@ -28,12 +37,12 @@ struct JellyfinLogin: Codable, Equatable {
     let url, user, device, deviceId, token: String
 }
 
-struct JellyfinAlbum: Codable, Equatable, Identifiable {
+struct PhotoAlbum: Codable, Equatable, Identifiable {
     let id, name: String
 }
 
 extension EngineMusicService: PhotoService {
-    private func object(_ value: some Encodable) throws -> Any {
+    func object(_ value: some Encodable) throws -> Any {
         try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
     }
 
@@ -43,12 +52,13 @@ extension EngineMusicService: PhotoService {
     func jellyfinCheck(_ code: JellyfinCode) async throws -> JellyfinLogin? {
         try await engine.call("jellyfin_check", ["waiting": object(code.waiting), "allowAdmin": true], as: JellyfinLogin?.self)
     }
-    func jellyfinAlbums(_ login: JellyfinLogin) async throws -> [JellyfinAlbum] {
-        try await engine.call("jellyfin_albums", ["login": object(login)], as: [JellyfinAlbum].self)
+    func jellyfinAlbums(_ login: JellyfinLogin) async throws -> [PhotoAlbum] {
+        try await engine.call("jellyfin_albums", ["login": object(login)], as: [PhotoAlbum].self)
     }
-    func jellyfinRandom(_ login: JellyfinLogin, album: String?) async throws -> [String] {
+    func jellyfinRandom(_ login: JellyfinLogin, album: String?, year: Int?) async throws -> [String] {
         var args: [String: Any] = ["login": try object(login)]
         if let album { args["album"] = album }
+        if let year { args["year"] = year }
         return try await engine.call("jellyfin_random", args, as: [String].self)
     }
     func jellyfinPhoto(_ login: JellyfinLogin, id: String) async throws -> Data {

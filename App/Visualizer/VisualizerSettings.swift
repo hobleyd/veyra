@@ -3,17 +3,33 @@ import Foundation
 
 /// Where the slideshow's photos come from.
 enum PhotoPlace: String, CaseIterable, Identifiable {
-    case iPhone, jellyfin, both
+    // (`both` is the iPhone and Jellyfin, as it was before there was Immich.)
+    case iPhone, jellyfin, both, immich
     var id: Self { self }
     var name: String {
         switch self {
         case .iPhone: "This iPhone"
         case .jellyfin: "Jellyfin"
-        case .both: "Both"
+        case .both: "iPhone and Jellyfin"
+        case .immich: "Immich"
         }
     }
-    var includesIPhone: Bool { self != .jellyfin }
-    var includesJellyfin: Bool { self != .iPhone }
+    var includesIPhone: Bool { self == .iPhone || self == .both }
+    var includesJellyfin: Bool { self == .jellyfin || self == .both }
+    var includesImmich: Bool { self == .immich }
+}
+
+/// Which photos go with the song that's playing.
+enum PhotoMatch: String, CaseIterable, Identifiable {
+    case off, words, year
+    var id: Self { self }
+    var name: String {
+        switch self {
+        case .off: "Off"
+        case .words: "Title and Lyrics"
+        case .year: "The Song's Year"
+        }
+    }
 }
 
 /// The photo slideshow's settings, kept in UserDefaults.
@@ -56,6 +72,18 @@ final class VisualizerSettings: ObservableObject {
         didSet { defaults.set(jellyfinAddress, forKey: "visualizer.jellyfinAddress") }
     }
 
+    /// The Immich server's address. (Its key is in the Keychain.)
+    @Published var immichAddress: String {
+        didSet { defaults.set(immichAddress, forKey: "visualizer.immichAddress") }
+    }
+    /// The Immich album to show; nil for all photos.
+    @Published var immichAlbum: String? {
+        didSet { defaults.set(immichAlbum, forKey: "visualizer.immichAlbum") }
+    }
+    @Published var photoMatch: PhotoMatch {
+        didSet { defaults.set(photoMatch.rawValue, forKey: "visualizer.photoMatch") }
+    }
+
     /// Whether to show lyrics, which looks songs up on LRCLIB.
     @Published var showsLyrics: Bool {
         didSet { defaults.set(showsLyrics, forKey: "visualizer.lyrics") }
@@ -72,5 +100,8 @@ final class VisualizerSettings: ObservableObject {
         jellyfinAlbum = defaults.string(forKey: "visualizer.jellyfinAlbum")
         jellyfinAddress = defaults.string(forKey: "visualizer.jellyfinAddress") ?? ""
         showsLyrics = defaults.object(forKey: "visualizer.lyrics") as? Bool ?? true
+        immichAddress = defaults.string(forKey: "visualizer.immichAddress") ?? ""
+        immichAlbum = defaults.string(forKey: "visualizer.immichAlbum")
+        photoMatch = defaults.string(forKey: "visualizer.photoMatch").flatMap(PhotoMatch.init) ?? .off
     }
 }

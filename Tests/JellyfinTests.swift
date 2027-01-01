@@ -16,8 +16,8 @@ private final class FakePhotoService: PhotoService, @unchecked Sendable {
     func jellyfinCheck(_ code: JellyfinCode) async throws -> JellyfinLogin? {
         try (checks.count > 1 ? checks.removeFirst() : checks[0]).get()
     }
-    func jellyfinAlbums(_ login: JellyfinLogin) async throws -> [JellyfinAlbum] { [] }
-    func jellyfinRandom(_ login: JellyfinLogin, album: String?) async throws -> [String] {
+    func jellyfinAlbums(_ login: JellyfinLogin) async throws -> [PhotoAlbum] { [] }
+    func jellyfinRandom(_ login: JellyfinLogin, album: String?, year: Int?) async throws -> [String] {
         askedFor.append(album)
         return ["a", "b"]
     }
@@ -31,6 +31,10 @@ private final class FakePhotoService: PhotoService, @unchecked Sendable {
         signedOut.append(login)
         if let signOutError { throw signOutError }
     }
+    func immichAlbums(_ immich: ImmichKey) async throws -> [PhotoAlbum] { [] }
+    func immichRandom(_ immich: ImmichKey, album: String?, year: Int?) async throws -> [String] { [] }
+    func immichMatches(_ immich: ImmichKey, title: String, lyrics: [String], album: String?, shown: [String]) async throws -> [String] { [] }
+    func immichPhoto(_ immich: ImmichKey, id: String) async throws -> Data { Data() }
 }
 
 @MainActor
