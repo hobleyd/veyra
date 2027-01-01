@@ -159,8 +159,7 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
         // frame to frame until the whole screen was one solid colour.
         // The photo turns too, more slowly (see EchoSwirl).
         color = grade(samplePhoto(photo, rotate(p, -swirl.x), aspect, u.viewAspect), u);
-        // Always the same way round, and only just outwards, so the trails
-        // are arcs rather than streaks.
+        // Only just outwards, so the trails are arcs rather than streaks.
         float2 back = rotate(screen, -swirl.y) / (1.0f + amount * 0.004f);
         float2 backUV = float2(back.x / u.viewAspect, back.y) + float2(0.5f, 0.5f);
         float3 trail = hueShift(last.sample(screenSampler, backUV, level(0.0f)).rgb, amount * 0.07f);

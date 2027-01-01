@@ -101,6 +101,9 @@ struct EchoSwirl {
     /// Below this strength (and so with Reduce Motion) the photo stays still.
     private static let leastStrength = 0.2
 
+    /// 1 or -1: which way round this photo goes, picked at random.
+    let direction: Double
+
     /// How far round the photo is, in radians.
     private(set) var angle = 0.0
     /// How far the trails turned in the latest frame.
@@ -110,6 +113,8 @@ struct EchoSwirl {
     private var elapsed = 0.0
     private var turns: Double?
 
+    init(direction: Double = Bool.random() ? 1 : -1) { self.direction = direction }
+
     /// `push` is how hard the music is driving it, about 0...1: it hurries
     /// and slows the turning, but not when it ends.
     mutating func advance(by dt: Double, push: Double, hold: Double, strength: Double, playing: Bool) {
@@ -118,7 +123,7 @@ struct EchoSwirl {
         guard strength >= Self.leastStrength || turns != nil else {
             // Just the trails turn.
             isFinished = true
-            trailStep = dt * strength * (1.8 + 1.5 * push)
+            trailStep = direction * dt * strength * (1.8 + 1.5 * push)
             return
         }
         guard !isFinished || turns == nil else { return }
@@ -133,7 +138,7 @@ struct EchoSwirl {
             isFinished = true
         }
         // Eases in and out.
-        let now = whole * 2 * .pi * progress * progress * (3 - 2 * progress)
+        let now = direction * whole * 2 * .pi * progress * progress * (3 - 2 * progress)
         trailStep = (now - angle) / Self.photoShare
         angle = now
     }

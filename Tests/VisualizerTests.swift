@@ -128,18 +128,18 @@ final class VisualizerTests: XCTestCase {
 
     func testEchoesEndsUprightInTimeWhateverTheMusic() {
         for hold in [5.0, 10, 20, 30, 60] {
-            for push in [0.0, 0.5, 1] {
-                var swirl = EchoSwirl()
+            for (push, direction) in [(0.0, 1.0), (0.5, -1), (1, 1), (1, -1)] {
+                var swirl = EchoSwirl(direction: direction)
                 var time = 0.0, trails = 0.0, last = 0.0
                 while !swirl.isFinished, time < hold * 2 {
                     swirl.advance(by: 1.0 / 60, push: push, hold: hold, strength: 0.7, playing: true)
-                    XCTAssertGreaterThanOrEqual(swirl.angle, last)
+                    XCTAssertGreaterThanOrEqual(swirl.angle * direction, last * direction)
                     last = swirl.angle
                     trails += swirl.trailStep
                     time += 1.0 / 60
                 }
                 XCTAssertLessThan(time, hold + SlideClock.beatPatience)
-                let turns = swirl.angle / (2 * .pi)
+                let turns = swirl.angle * direction / (2 * .pi)
                 XCTAssertGreaterThanOrEqual(turns, 1)
                 XCTAssertEqual(turns, turns.rounded(), accuracy: 1e-9)
                 XCTAssertEqual(swirl.angle, trails * 0.3, accuracy: 1e-6)
@@ -149,8 +149,12 @@ final class VisualizerTests: XCTestCase {
         }
     }
 
+    func testEchoesGoesEitherWay() {
+        XCTAssertEqual(Set((0..<200).map { _ in EchoSwirl().direction }), [1, -1])
+    }
+
     func testEchoesKeepsThePhotoStillWhenPausedOrGentle() {
-        var swirl = EchoSwirl()
+        var swirl = EchoSwirl(direction: 1)
         swirl.advance(by: 1, push: 1, hold: 10, strength: 0.7, playing: false)
         XCTAssertEqual(swirl.angle, 0)
         swirl.advance(by: 1, push: 1, hold: 10, strength: 0.1, playing: true)
