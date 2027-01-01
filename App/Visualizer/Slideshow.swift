@@ -102,7 +102,8 @@ struct EchoSwirl {
     /// Below this strength (and so with Reduce Motion) the photo stays still.
     private static let leastStrength = 0.2
 
-    /// 1 or -1: which way round this photo goes, picked at random.
+    /// 1 or -1: which way round the middle goes, picked at random. The rings
+    /// outside it alternate.
     let direction: Double
     /// Picks the order the rings turn in.
     let seed = Double(Int.random(in: 0..<16))

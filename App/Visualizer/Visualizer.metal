@@ -27,7 +27,7 @@ struct Uniforms {
     float swirlBefore;  // the same, a frame ago
     float swirlSeed;    // the order its rings turn in
     float swirlDrift;   // how far all its trails turn in this frame
-    float swirlDirection; // 1 or -1
+    float swirlDirection; // 1 or -1: which way the middle goes
 };
 
 struct VertexOut {
@@ -99,16 +99,23 @@ static float2 squareOrigin(float2 cell, float2 grid, float moves, float seed) {
     return cell;
 }
 
+constant float echoRings = 10.0f;
+
+/// Which of Echoes' rings is at radius `r`, from 0 in the middle.
+static float ringAt(float r) {
+    return min(floor(r / 0.056f), echoRings - 1.0f);
+}
+
 /// How far Echoes has turned the ring at radius `r` after `passes` passes. In
 /// each pass the rings make a half turn each, in a scattered order, with
-/// about three of the ten on the go at once.
+/// about three of the ten on the go at once. (Rings next to each other in
+/// that order are always an odd number apart, so both ways show at once.)
 static float ringAngle(float r, float passes, float seed) {
-    const float rings = 10.0f;
     const float together = 3.0f;
-    float ring = min(floor(r / 0.056f), rings - 1.0f);
+    float ring = ringAt(r);
     float pass = floor(passes);
-    float place = wrap(ring * (seed < 8.0f ? 3.0f : 7.0f) + seed + pass * 4.0f, rings);
-    float turned = clamp(((passes - pass) * (rings - 1.0f + together) - place) / together, 0.0f, 1.0f);
+    float place = wrap(ring * (seed < 8.0f ? 3.0f : 7.0f) + seed + pass * 4.0f, echoRings);
+    float turned = clamp(((passes - pass) * (echoRings - 1.0f + together) - place) / together, 0.0f, 1.0f);
     return 3.14159265f * (pass + smoothstep(0.0f, 1.0f, turned));
 }
 
@@ -173,12 +180,14 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
         // this one, so bright things leave trails that swirl round the photo.
         // Only the photo is graded: grading the trail too would add up from
         // frame to frame until the whole screen was one solid colour.
+        // Every other ring, and its trails, goes the opposite way.
+        float way = wrap(ringAt(r), 2.0f) < 0.5f ? 1.0f : -1.0f;
         // Under some of the trails a ring of the photo turns as well.
         float angle = ringAngle(r, swirl.x, u.swirlSeed);
         float step = angle - ringAngle(r, swirl.y, u.swirlSeed);
-        color = grade(samplePhoto(photo, rotate(p, -u.swirlDirection * angle), aspect, u.viewAspect), u);
+        color = grade(samplePhoto(photo, rotate(p, -way * u.swirlDirection * angle), aspect, u.viewAspect), u);
         // Only just outwards, so the trails are arcs rather than streaks.
-        float2 back = rotate(screen, -drift - u.swirlDirection * step * 1.6f) / (1.0f + amount * 0.004f);
+        float2 back = rotate(screen, -way * (drift + u.swirlDirection * step * 1.6f)) / (1.0f + amount * 0.004f);
         float2 backUV = float2(back.x / u.viewAspect, back.y) + float2(0.5f, 0.5f);
         float3 trail = hueShift(last.sample(screenSampler, backUV, level(0.0f)).rgb, amount * 0.07f);
         float keep = smoothstep(0.0f, 0.3f, amount) * (0.95f + 0.03f * amount);
