@@ -95,6 +95,37 @@ final class VisualizerTests: XCTestCase {
         XCTAssertEqual(VisualizerEffect.tunnel.forNextPhoto(after: .tunnel), .tunnel)
     }
 
+    func testSquaresMixUpThePhotoThenPutItBack() {
+        for beats in [true, false] {
+            var squares = SquareShuffle()
+            var furthest = 0.0, timesWhole = 0, wasWhole = true
+            for i in 0..<(30 * 60) {
+                squares.advance(by: 1.0 / 60, beat: beats && i % 30 == 0, playing: true, moves: 6)
+                furthest = max(furthest, squares.position)
+                if squares.isWhole, !wasWhole { timesWhole += 1 }
+                wasWhole = squares.isWhole
+            }
+            XCTAssertEqual(furthest, 6)
+            XCTAssertGreaterThanOrEqual(timesWhole, 2)
+        }
+    }
+
+    func testSquaresStayPutWhenPausedOrAtNoStrength() {
+        var squares = SquareShuffle()
+        for _ in 0..<600 { squares.advance(by: 1.0 / 60, beat: true, playing: true, moves: 0) }
+        XCTAssertTrue(squares.isWhole)
+        for _ in 0..<600 { squares.advance(by: 1.0 / 60, beat: true, playing: false, moves: 6) }
+        XCTAssertTrue(squares.isWhole)
+    }
+
+    func testSquaresComeBackWhenStrengthDropsToNothing() {
+        var squares = SquareShuffle()
+        for _ in 0..<300 { squares.advance(by: 1.0 / 60, beat: true, playing: true, moves: 6) }
+        XCTAssertFalse(squares.isWhole)
+        for _ in 0..<300 { squares.advance(by: 1.0 / 60, beat: true, playing: true, moves: 0) }
+        XCTAssertTrue(squares.isWhole)
+    }
+
     /// A clock with its first photo up.
     private func startedClock() -> SlideClock {
         var clock = SlideClock()
@@ -128,6 +159,6 @@ final class VisualizerTests: XCTestCase {
     func testRendererStarts() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no GPU here") }
         XCTAssertNoThrow(try VisualizerRenderer.Pipelines(device: device))
-        XCTAssertEqual(MemoryLayout<VisualizerUniforms>.size, 14 * MemoryLayout<Float>.size)
+        XCTAssertEqual(MemoryLayout<VisualizerUniforms>.size, 16 * MemoryLayout<Float>.size)
     }
 }

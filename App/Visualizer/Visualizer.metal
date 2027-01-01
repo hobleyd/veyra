@@ -5,7 +5,7 @@ using namespace metal;
 // photos crossfade, both are drawn. The result goes to an offscreen texture
 // that the next frame can read back (`last`), which is what Echoes smears.
 
-/// Must match VisualizerUniforms in VisualizerRenderer.swift: 14 floats.
+/// Must match VisualizerUniforms in VisualizerRenderer.swift: 16 floats.
 struct Uniforms {
     float phase;        // time that runs with the music
     float viewAspect;   // width / height
@@ -21,6 +21,8 @@ struct Uniforms {
     float treble;
     float beat;
     float intensity;    // the listener's setting, 0...1
+    float squares;      // Sliding Squares' moves made on photo A; 0 = whole
+    float squaresSeed;  // which moves those are
 };
 
 struct VertexOut {
@@ -66,6 +68,32 @@ static float3 samplePhoto(texture2d<float> photo, float2 p, float photoAspect, f
     return photo.sample(photoSampler, uv, level(0.0f)).rgb;
 }
 
+static float random(float a, float b, float c) {
+    return fract(sin(a * 12.9898f + b * 78.233f + c * 37.719f) * 43758.547f);
+}
+
+static float wrap(float x, float n) {
+    return x - n * floor(x / n);
+}
+
+/// Where the square now at `cell` came from, after `moves` moves. Even moves
+/// slide rows and odd ones columns, each by up to two squares, and squares
+/// leaving one side come in at the other. Undoes the latest move first.
+static float2 squareOrigin(float2 cell, float2 grid, float moves, float seed) {
+    for (int i = int(ceil(moves)) - 1; i >= 0; i--) {
+        float slid = smoothstep(0.0f, 1.0f, moves - float(i));
+        bool rows = (i % 2) == 0;
+        float lane = floor(rows ? cell.y : cell.x);
+        float by = (floor(random(lane, float(i), seed) * 5.0f) - 2.0f) * slid;
+        if (rows) {
+            cell.x = wrap(cell.x - by, grid.x);
+        } else {
+            cell.y = wrap(cell.y - by, grid.y);
+        }
+    }
+    return cell;
+}
+
 /// Colours deepen with the music. Brightness barely moves with the beat, on
 /// purpose: no flashing.
 static float3 grade(float3 color, constant Uniforms &u) {
@@ -75,7 +103,7 @@ static float3 grade(float3 color, constant Uniforms &u) {
 }
 
 static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv,
-                        float aspect, float effect, float age, constant Uniforms &u) {
+                        float aspect, float effect, float age, float squares, constant Uniforms &u) {
     float2 screen = float2((uv.x - 0.5f) * u.viewAspect, uv.y - 0.5f);
     float r = length(screen);
     float amount = u.intensity;
@@ -153,6 +181,21 @@ static float3 drawPhoto(texture2d<float> photo, texture2d<float> last, float2 uv
         // Keeps the photo's light and shade, so it stays recognisable.
         rainbow *= (0.25f + 0.95f * l) * contour;
         color = mix(color, rainbow, amount * (0.6f + 0.3f * u.bass));
+    } else if (look == 7) {
+        // Sliding Squares: the photo cut up and its squares slid about.
+        float2 grid = float2(6.0f, max(1.0f, round(6.0f / u.viewAspect)));
+        float2 cell = squareOrigin(uv * grid, grid, squares, u.squaresSeed);
+        float2 from = cell / grid;
+        float2 q = float2((from.x - 0.5f) * u.viewAspect, from.y - 0.5f) / zoom;
+        color = samplePhoto(photo, q, aspect, u.viewAspect);
+        // Apart, the squares take on tints and dark edges; whole, neither.
+        float apart = smoothstep(0.0f, 1.0f, squares);
+        float tint = random(floor(cell.x), floor(cell.y), u.squaresSeed) - 0.5f;
+        color = hueShift(color, amount * apart * tint * (0.6f + 2.0f * u.mid));
+        float2 inside = float2(fract(cell.x), fract(cell.y));
+        float edge = min(min(inside.x, 1.0f - inside.x), min(inside.y, 1.0f - inside.y));
+        float gap = 0.015f + 0.03f * u.bass * amount;
+        color *= 1.0f - 0.85f * apart * (1.0f - smoothstep(gap, gap + 0.02f, edge));
     } else {
         // Pulse: the photo as it is, moving with the music.
         color = samplePhoto(photo, p, aspect, u.viewAspect);
@@ -168,9 +211,9 @@ fragment float4 visualizerEffects(VertexOut in [[stage_in]],
                                   texture2d<float> photoB [[texture(1)]],
                                   texture2d<float> last [[texture(2)]]) {
     float fade = smoothstep(0.0f, 1.0f, u.fade);
-    float3 color = drawPhoto(photoA, last, in.uv, u.aspectA, u.effectA, u.ageA, u);
+    float3 color = drawPhoto(photoA, last, in.uv, u.aspectA, u.effectA, u.ageA, u.squares, u);
     if (fade > 0.0f) {
-        float3 next = drawPhoto(photoB, last, in.uv, u.aspectB, u.effectB, u.ageB, u);
+        float3 next = drawPhoto(photoB, last, in.uv, u.aspectB, u.effectB, u.ageB, 0.0f, u);
         color = mix(color, next, fade);
     }
     return float4(color, 1.0f);

@@ -3,7 +3,7 @@ import Foundation
 /// The looks. The raw values are saved in the settings and `shaderIndex`
 /// is what Visualizer.metal switches on.
 enum VisualizerEffect: String, CaseIterable, Identifiable {
-    case surprise, pulse, kaleidoscope, liquid, tunnel, echoes, prism, acid
+    case surprise, pulse, kaleidoscope, liquid, tunnel, echoes, prism, acid, squares
 
     var id: String { rawValue }
 
@@ -17,6 +17,7 @@ enum VisualizerEffect: String, CaseIterable, Identifiable {
         case .echoes: "Echoes"
         case .prism: "Prism"
         case .acid: "Acid"
+        case .squares: "Sliding Squares"
         }
     }
 
@@ -45,6 +46,51 @@ struct ShuffleDeck {
     }
 }
 
+/// Sliding Squares' moves. Each one slides the rows, or the columns, of
+/// squares along. They go out one move per beat until the photo is well
+/// mixed up, then the same moves are undone, which makes it whole again.
+struct SquareShuffle {
+    static let mostMoves = 6
+    static let slideLength = 0.32
+    /// How long to wait for a beat before moving anyway.
+    static let beatPatience = 0.5
+    /// How long the whole photo is left alone.
+    static let wholeRest = 1.5
+
+    /// Moves made so far, with a fraction while one is sliding. 0 is whole.
+    private(set) var position: Double = 0
+    /// Picks which moves are made; new each time the photo has been whole.
+    private(set) var seed = Float(Int.random(in: 0..<100))
+    private var target = 0
+    private var returning = false
+    private var waited = 0.0
+
+    var isWhole: Bool { position == 0 && target == 0 }
+
+    /// `moves` is how far to mix it up (0 leaves the photo alone). With
+    /// `playing` false a slide that has begun finishes, but no more start.
+    mutating func advance(by dt: Double, beat: Bool, playing: Bool, moves: Int) {
+        if position != Double(target) {
+            let step = dt / Self.slideLength
+            position = position < Double(target) ? min(Double(target), position + step) : max(Double(target), position - step)
+            guard isWhole else { return }
+            returning = false
+            waited = 0
+            seed = Float(Int.random(in: 0..<100))
+            return
+        }
+        guard playing else { return }
+        waited += dt
+        if target == 0 {
+            guard moves > 0, waited >= Self.wholeRest else { return }
+        }
+        guard beat || waited >= (target == 0 ? Self.wholeRest : 0) + Self.beatPatience else { return }
+        if target >= moves { returning = true }
+        target += returning ? -1 : 1
+        waited = 0
+    }
+}
+
 /// When to move to the next photo: on the first beat once this one has had
 /// its time, or shortly after if no beat comes.
 struct SlideClock {
@@ -58,6 +104,8 @@ struct SlideClock {
     private var fading = false
     /// Infinite before the first photo, which goes up as soon as it's ready.
     private var shown = Double.infinity
+    /// Whether the first photo is up yet.
+    var hasStarted: Bool { shown != .infinity }
 
     /// `playing` false holds the photo that's up, but finishes a fade that
     /// has begun and still lets the first photo in.

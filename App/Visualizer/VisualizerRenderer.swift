@@ -19,6 +19,8 @@ struct VisualizerUniforms {
     var treble: Float = 0
     var beat: Float = 0
     var intensity: Float = 0
+    var squares: Float = 0
+    var squaresSeed: Float = 0
 }
 
 /// Draws the slideshow: listens to the audio tap, times the photos, and runs
@@ -59,6 +61,7 @@ final class VisualizerRenderer: NSObject, MTKViewDelegate {
         let texture: MTLTexture
         var effect: VisualizerEffect
         var age: Double = 0
+        var squares = SquareShuffle()
 
         var aspect: Float { Float(texture.width) / Float(max(1, texture.height)) }
     }
@@ -86,6 +89,9 @@ final class VisualizerRenderer: NSObject, MTKViewDelegate {
     /// The offscreen pair: one is drawn to while the other is read.
     private var offscreen: [MTLTexture] = []
     private var frame = 0
+
+    /// Reduce Motion keeps the slideshow but calms it right down.
+    private var intensity: Double { settings.intensity * (UIAccessibility.isReduceMotionEnabled ? 0.25 : 1) }
 
     init(player: Player, settings: VisualizerSettings, nextPicture: @escaping () async -> CGImage?) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw Failure.noGPU }
@@ -149,8 +155,15 @@ final class VisualizerRenderer: NSObject, MTKViewDelegate {
 
     private func turnPages(at now: Double, dt: Double, beat: Bool) {
         if next == nil, !loading, now >= retryAt { loadNext() }
+        // Sliding Squares puts the photo back together before the next one.
+        if current.effect != .squares {
+            if !current.squares.isWhole { current.squares = SquareShuffle() }
+        } else if clock.hasStarted, clock.fade == 0 {
+            current.squares.advance(by: dt, beat: beat, playing: player.isPlaying,
+                                    moves: Int((intensity * Double(SquareShuffle.mostMoves)).rounded(.up)))
+        }
         let event = clock.advance(by: dt, hold: Double(settings.secondsPerPhoto), beat: beat,
-                                  playing: player.isPlaying, nextReady: next != nil)
+                                  playing: player.isPlaying, nextReady: next != nil && current.squares.isWhole)
         current.age += dt
         if clock.fade > 0 { next?.age += dt }
         if event == .fadeFinished, let arrived = next {
@@ -201,8 +214,9 @@ final class VisualizerRenderer: NSObject, MTKViewDelegate {
         uniforms.mid = motion.mid.value
         uniforms.treble = motion.treble.value
         uniforms.beat = motion.beat
-        // Reduce Motion keeps the slideshow but calms it right down.
-        uniforms.intensity = Float(settings.intensity) * (UIAccessibility.isReduceMotionEnabled ? 0.25 : 1)
+        uniforms.intensity = Float(intensity)
+        uniforms.squares = Float(current.squares.position)
+        uniforms.squaresSeed = current.squares.seed
 
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
