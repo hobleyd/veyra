@@ -38,7 +38,9 @@ android {
     }
     buildFeatures { compose = true; buildConfig = true }
 
-    // The slideshow page is the Chromecast's (docs/cast), plus tv.html.
+    // Measuring the sound for the slideshow.
+    sourceSets["main"].kotlin.directories.add(rootProject.file("../prism/kotlin").path)
+    // The slideshow page is the Chromecast's (docs/cast and prism), plus tv.html.
     sourceSets["main"].assets.directories.add(layout.buildDirectory.dir("slideshow").get().asFile.path)
 
     testOptions.unitTests {
@@ -56,6 +58,7 @@ android {
 // The engine, for the TV and for this computer (the tests run the real one).
 fun engineTask(name: String, out: Provider<String>, vararg abis: String) = tasks.register<Exec>(name) {
     inputs.files(fileTree(rootProject.file("../core/src")), rootProject.file("../core/Cargo.toml"),
+                 fileTree(rootProject.file("../prism/rust")) { exclude("target") },
                  fileTree(rootProject.file("engine/src")), rootProject.file("engine/Cargo.toml"),
                  rootProject.file("../scripts/build-android-engine.sh"))
     abis.forEach { outputs.dir("${out.get()}/$it") }
@@ -65,7 +68,8 @@ fun engineTask(name: String, out: Provider<String>, vararg abis: String) = tasks
 val engineForTV = engineTask("engineForTV", provider { file("src/main/jniLibs").path }, "arm64-v8a", "armeabi-v7a")
 val engineForTests = engineTask("engineForTests", layout.buildDirectory.dir("engine").map { it.asFile.path }, "host")
 val slideshowPage = tasks.register<Sync>("slideshowPage") {
-    from(rootProject.file("../docs/cast")) { include("shader.js", "logic.js", "renderer.js", "stage.js", "stage.css") }
+    from(rootProject.file("../docs/cast")) { include("stage.js", "stage.css") }
+    from(rootProject.file("../prism/web")) { include("prism.js") }
     into(layout.buildDirectory.dir("slideshow/slideshow"))
 }
 tasks.named("preBuild") { dependsOn(slideshowPage) }

@@ -82,11 +82,12 @@ plays anywhere, including in the car through CarPlay. There's an Android TV vers
     App/
       Core/        Engine (the FFI), MusicService (typed API), models, settings, sync monitor
       Playback/    Player, PlayQueue (the queue's rules), AudioTap (levelling + metering)
-      Visualizer/  the photo slideshow: hearing the music, photos, Metal effects
+      Visualizer/  the photo slideshow: photos, lyrics, drawing with Metal
       Cast/        playing to a Chromecast, and sending it the slideshow
       ViewModels/  the screens' logic
       Views/       SwiftUI screens
       CarPlay/     the CarPlay scene
+    prism/         the slideshow's effects and rules, shared with Auralis (see "Prism")
     docs/cast/     the page a Chromecast shows: the same slideshow, in WebGL
     Tests/         XCTest: queue rules, view models (against a fake service), engine contract
     tools/         icon, install-to-iPhone, simulator, mock AirSonic server
@@ -110,6 +111,7 @@ unlock, so CarPlay can sync and stream with the phone locked. It never goes over
 
 You need Rust (via rustup) with the iOS targets, Xcode 26 or later, and XcodeGen:
 
+    git submodule update --init                    # prism/, in a checkout without it
     rustup target add aarch64-apple-ios aarch64-apple-ios-sim
     brew install xcodegen
     xcodebuild -downloadComponent MetalToolchain   # once, for the slideshow's effects
@@ -151,7 +153,7 @@ Out of the box Veyra uses Google's own player, so a Chromecast plays the music w
 cover. For the slideshow and lyrics it has to load Veyra's page (`docs/cast/`), which Google
 requires to be registered:
 
-1. Put `docs/cast/` on an https address. This repository publishes it to
+1. Put `docs/cast/` and `prism/web/prism.js` together on an https address. This repository publishes it to
    <https://hobleyd.github.io/veyra/> with GitHub Pages (`.github/workflows/cast-page.yml`). In a
    fork, set Settings → Pages → Source to GitHub Actions.
 2. Register at the [Google Cast SDK Developer Console](https://cast.google.com/publish) (US$5,
@@ -168,9 +170,17 @@ and each downloaded song's levels (measured beforehand, so the effects land on t
 the phone straight to the TV over Cast's encrypted connection. While the phone is locked the TV
 goes round the last 8 photos it was sent. Loudness levelling doesn't apply on a Chromecast.
 
-The page's effects are made from `App/Visualizer/Visualizer.metal`: run `tools/cast_shader.py`
-after changing it (CI checks). `docs/cast/logic.js` is the slideshow's timing, and has to be kept
-in step with the Swift by hand; `node --test tools/cast_test.js` tests it.
+`node --test tools/cast_test.js` tests how the page reads the phone's messages; the slideshow
+itself is Prism's.
+
+## Prism
+
+[Prism](https://github.com/hobleyd/prism) is the slideshow's effects, its timing, and the measuring
+of songs' levels, which the iPhone app, the Chromecast page, the TV app and Auralis's web player
+all use. It's a git submodule in `prism/`. Change it in its own repository, where its tests are,
+then take the new version here:
+
+    git -C prism pull origin main && git add prism
 
 ## Android TV
 
@@ -195,7 +205,7 @@ It does what the iPhone app does, from the same engine, with these differences:
 Hold OK on a song for Play Next and Add to Queue. In the slideshow, left and right skip songs and
 OK brings up the controls.
 
-The slideshow is the Chromecast page's (`docs/cast/stage.js`) in a web view with no access to the
+The slideshow is the Chromecast page's (`docs/cast/stage.js`, on `prism/web`) in a web view with no access to the
 network. The tests use the real screens and the real engine with `tools/mock_airsonic.py`, pressing
 only the remote's buttons, and leave pictures in `android/app/build/screenshots`:
 

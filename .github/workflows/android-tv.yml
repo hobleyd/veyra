@@ -10,6 +10,7 @@ on:
       - android/**
       - core/**
       - docs/cast/**
+      - prism
       - scripts/build-android-engine.sh
       - tools/mock_airsonic.py
       - project.yml
@@ -27,6 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true
       - uses: actions/setup-java@v5
         with:
           distribution: temurin

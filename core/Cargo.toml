@@ -26,6 +26,7 @@ base64 = "0.23"
 percent-encoding = "2"
 symphonia = { version = "0.6.1", default-features = false, features = ["flac", "mp3", "aac", "isomp4", "alac", "wav", "pcm", "ogg", "vorbis", "id3v2"] }
 ebur128 = "0.1.11"
+prism-levels = { path = "../prism/rust" }
 
 [profile.release]
 opt-level = 3

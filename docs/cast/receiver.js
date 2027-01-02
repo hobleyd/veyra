@@ -30,7 +30,7 @@ function receive(message) {
       break;
     case "song": {
       const facts = {};
-      if (message.bands) facts.levels = { hz: message.hz, bands: bytesFrom(message.bands) };
+      if (message.bands) facts.levels = { hz: message.hz, bands: Prism.bytesFrom(message.bands) };
       if (Array.isArray(message.lyrics)) { facts.lyrics = message.lyrics; facts.generated = !!message.generated; }
       stage.learn(message.id, facts);
       break;
@@ -57,8 +57,8 @@ context.addCustomMessageListener(NAMESPACE, (event) => {
     console.error("Veyra: bad message:", e);
   }
 });
-context.addEventListener(cast.framework.system.EventType.READY, () => { stage.asked = -Infinity; });
-context.addEventListener(cast.framework.system.EventType.SENDER_CONNECTED, () => { stage.asked = -Infinity; say({ type: "ready" }); });
+context.addEventListener(cast.framework.system.EventType.READY, () => { stage.askAgain(); });
+context.addEventListener(cast.framework.system.EventType.SENDER_CONNECTED, () => { stage.askAgain(); say({ type: "ready" }); });
 
 const options = new cast.framework.CastReceiverOptions();
 options.customNamespaces = { [NAMESPACE]: cast.framework.system.MessageType.JSON };

@@ -22,7 +22,7 @@ const veyra = {
   },
   levels(id, index, base64) {
     if (!levels || levels.id !== id || index < 0) return;
-    const bytes = bytesFrom(base64);
+    const bytes = Prism.bytesFrom(base64);
     const end = index * 3 + bytes.length;
     if (end <= levels.bands.length) levels.bands.set(bytes, index * 3);
   },

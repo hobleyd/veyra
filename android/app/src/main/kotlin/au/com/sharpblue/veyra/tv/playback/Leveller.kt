@@ -5,20 +5,20 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import au.com.sharpblue.prism.BandMeter
+import au.com.sharpblue.prism.Levels
 import java.nio.ByteBuffer
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
  * Plays each song at its own gain, with a limiter for the peaks of quiet
  * songs turned up, and measures bass, middle and treble for the slideshow.
- * The same sums as AudioTap.swift and BandSplitter (MusicAnalysis.swift).
+ * The same sums as AudioTap.swift; the measuring is prism/kotlin's.
  */
 @UnstableApi
 class Leveller : BaseAudioProcessor() {
@@ -74,49 +74,4 @@ class Leveller : BaseAudioProcessor() {
     }
 
     private companion object { const val CEILING = 0.891f /* -1 dBFS */ }
-}
-
-/** The song's levels so far, [HZ] times a second, by time in the song. */
-class Levels {
-    /** Three bytes at a place in the song: 255 times the root of the level. */
-    class Piece(val index: Int, val bytes: ByteArray)
-
-    private val waiting = ArrayList<Piece>()
-    @Volatile var wanted = false
-
-    @Synchronized fun add(index: Int, bands: FloatArray) {
-        if (!wanted) return
-        waiting += Piece(index, ByteArray(3) { (255 * sqrt(bands[it])).roundToInt().coerceIn(0, 255).toByte() })
-        if (waiting.size > HZ * 60) waiting.removeAt(0)
-    }
-
-    /** Those measured since last asked. */
-    @Synchronized fun take(): List<Piece> = waiting.toList().also { waiting.clear() }
-
-    companion object { const val HZ = 40 }
-}
-
-class BandMeter(rate: Int, startsAt: Double, private val levels: Levels) {
-    private val lowK = 1 - exp(-2 * PI * 150 / rate).toFloat()
-    private val midK = 1 - exp(-2 * PI * 2_000 / rate).toFloat()
-    private val length = max(1, rate / Levels.HZ)
-    private var index = (startsAt * Levels.HZ).roundToInt()
-    private var low = 0f
-    private var lowMid = 0f
-    private val sums = FloatArray(3)
-    private var fill = 0
-
-    fun add(sample: Float) {
-        low += lowK * (sample - low)
-        lowMid += midK * (sample - lowMid)
-        val mid = lowMid - low
-        val high = sample - lowMid
-        sums[0] += low * low
-        sums[1] += mid * mid
-        sums[2] += high * high
-        if (++fill < length) return
-        levels.add(index++, FloatArray(3) { min(1f, sqrt(sums[it] / length)) })
-        sums.fill(0f)
-        fill = 0
-    }
 }

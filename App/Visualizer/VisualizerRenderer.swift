@@ -2,34 +2,9 @@ import AVFoundation
 import MetalKit
 import UIKit
 
-/// What the shader is told each frame. Must match `Uniforms` in
-/// Visualizer.metal: only floats, so there's no padding to get wrong.
-struct VisualizerUniforms {
-    var phase: Float = 0
-    var viewAspect: Float = 1
-    var fade: Float = 0
-    var aspectA: Float = 1
-    var aspectB: Float = 1
-    var effectA: Float = 0
-    var effectB: Float = 0
-    var ageA: Float = 0
-    var ageB: Float = 0
-    var bass: Float = 0
-    var mid: Float = 0
-    var treble: Float = 0
-    var beat: Float = 0
-    var intensity: Float = 0
-    var squares: Float = 0
-    var squaresSeed: Float = 0
-    var swirl: Float = 0
-    var swirlBefore: Float = 0
-    var swirlSeed: Float = 0
-    var swirlDrift: Float = 0
-    var swirlDirection: Float = 1
-}
-
 /// Draws the slideshow: listens to the audio tap, times the photos, and runs
-/// the effects in Visualizer.metal.
+/// the effects in Visualizer.metal (that and the rules it times them by are in
+/// prism/, which the TVs and Auralis use too).
 @MainActor
 final class VisualizerRenderer: NSObject, MTKViewDelegate {
     enum Failure: Error { case noGPU, noShaders }

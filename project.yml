@@ -36,7 +36,13 @@ targets:
   Veyra:
     type: application
     platform: iOS
-    sources: [App]
+    sources:
+      - App
+      # The slideshow's rules and effects, which Auralis uses too (README "Prism").
+      - path: prism/apple
+        group: Prism
+      - path: prism/effects
+        group: Prism
     dependencies:
       - package: GoogleCast
         product: GoogleCastDynamic
