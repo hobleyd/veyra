@@ -46,8 +46,13 @@ jobs:
           -project Veyra.xcodeproj -scheme Veyra -configuration Debug
           -destination 'generic/platform=iOS'
           CODE_SIGNING_ALLOWED=NO
-      # On its own, as it sometimes hangs: left to xcodebuild, that has taken
-      # over two hours, or the runner with it. Usually it takes a few minutes.
+      # Before the simulator starts: on these machines the two together are
+      # so slow that it has taken hours, or the runner has been lost.
+      - name: Build the Swift unit tests
+        timeout-minutes: 30
+        run: |
+          rustup target add aarch64-apple-ios-sim
+          xcodebuild build-for-testing -project Veyra.xcodeproj -scheme Veyra -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
       - name: Start the simulator
         timeout-minutes: 25
         run: |
@@ -63,9 +68,7 @@ jobs:
           exit 1
       - name: Swift unit tests
         timeout-minutes: 40
-        run: |
-          rustup target add aarch64-apple-ios-sim
-          xcodebuild test -project Veyra.xcodeproj -scheme Veyra -destination "id=$sim" CODE_SIGNING_ALLOWED=NO
+        run: xcodebuild test-without-building -project Veyra.xcodeproj -scheme Veyra -destination "id=$sim" CODE_SIGNING_ALLOWED=NO
 
   # Uploads to TestFlight only; handing builds to testers is an App Store
   # Connect setting. Push-only, because pull requests don't get the secrets.
