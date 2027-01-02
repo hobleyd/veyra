@@ -46,10 +46,25 @@ jobs:
           -project Veyra.xcodeproj -scheme Veyra -configuration Debug
           -destination 'generic/platform=iOS'
           CODE_SIGNING_ALLOWED=NO
+      # On its own, as it sometimes hangs: left to xcodebuild, that has taken
+      # over two hours, or the runner with it. Usually it takes a few minutes.
+      - name: Start the simulator
+        timeout-minutes: 25
+        run: |
+          sim=$(xcrun simctl list devices available | grep -E 'iPhone' | grep -Eo '[0-9A-F-]{36}' | head -1)
+          echo "sim=$sim" >> "$GITHUB_ENV"
+          for try in 1 2; do
+            # (macOS has no `timeout`.)
+            if perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "$sim" -b; then exit 0; fi
+            echo "Try $try didn't start it."
+            uptime
+            xcrun simctl shutdown "$sim" || true
+          done
+          exit 1
       - name: Swift unit tests
+        timeout-minutes: 40
         run: |
           rustup target add aarch64-apple-ios-sim
-          sim=$(xcrun simctl list devices available | grep -E 'iPhone' | grep -Eo '[0-9A-F-]{36}' | head -1)
           xcodebuild test -project Veyra.xcodeproj -scheme Veyra -destination "id=$sim" CODE_SIGNING_ALLOWED=NO
 
   # Uploads to TestFlight only; handing builds to testers is an App Store
