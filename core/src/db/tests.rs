@@ -85,12 +85,15 @@ fn upgrades_a_library_from_before_migrations() {
         let c = Connection::open(&path).unwrap();
         c.execute_batch(MIGRATIONS[0]).unwrap();
         c.execute("insert into songs(id, title, local_file) values ('s1', 'Old', 'music/s1.mp3')", []).unwrap();
-        c.execute("insert into settings(key, value) values ('presets', '1')", []).unwrap();
+        c.execute("insert into settings(key, value) values ('presets', '1'), ('url', 'https://Old.example/')", []).unwrap();
+        c.execute("insert into items(kind, ref, name, added_at) values ('playlist', '7', 'Mix', 0)", []).unwrap();
         assert_eq!(c.query_row("pragma user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     }
     let db = Db::open(&path).unwrap();
     assert_eq!(db.schema_version().unwrap(), MIGRATIONS.len() as i64);
     assert_eq!(db.song("s1").unwrap().unwrap().song.title, "Old");
+    // Its items are known to be from the server it was using.
+    assert_eq!(db.items(None).unwrap()[0].server.as_deref(), Some("https://old.example"));
     // The new columns are there and the song is waiting to be analysed.
     assert_eq!(db.songs_to_analyze().unwrap(), vec![("s1".to_string(), "music/s1.mp3".to_string())]);
     drop(db);

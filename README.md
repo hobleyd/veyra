@@ -57,6 +57,10 @@ plays anywhere, including in the car through CarPlay. There's an Android TV vers
 - **Plays offline first.** Synced songs play from the phone; anything else streams from the
   server. The lock screen, Control Centre, headphone and steering-wheel buttons all work. Plays
   are reported back to the server (queued while offline) so Most played stays right.
+- **Moves between servers.** Point Veyra at another server and the next sync finds each playlist,
+  album and artist there by name. A song that's the same file on both (title, format and exact
+  size) keeps its download, its measurements and its lyrics. Anything it can't find, or finds
+  twice, stays on the phone and is listed on the Sync screen.
 - **Formats.** The original files by default (FLAC stays FLAC). Choose a lower download quality
   in Settings and AirSonic converts to MP3. Formats the iPhone can't play (Ogg, Opus, WMA…) are
   always converted.

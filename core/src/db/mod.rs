@@ -12,6 +12,7 @@ mod covers;
 mod cycles;
 mod items;
 mod lyrics;
+mod relink;
 mod scrobbles;
 mod smart;
 mod songs;
@@ -20,6 +21,7 @@ mod tests;
 
 pub use analysis::SongAnalysis;
 pub use lyrics::SongLyrics;
+pub use relink::server_key;
 
 use crate::error::Result;
 use crate::model::Song;
@@ -106,6 +108,12 @@ update songs set analyzed = null, waveform = null where analyzed is not null;
     r#"
 alter table songs add column rechecked_at integer;
 "#,
+    // 6: the server each item was last found on, whose id its ref is (as
+    // `server_key` writes it).
+    r#"
+alter table items add column server text;
+update items set server = (select lower(rtrim(trim(value), '/')) from settings where key = 'url');
+"#,
 ];
 
 /// Smart lists every new library starts with. Genre ones depend on how the
@@ -140,6 +148,9 @@ pub struct Item {
     pub added_at: i64,
     pub synced_at: Option<i64>,
     pub error: Option<String>,
+    /// The server `reference` is from. None: not known.
+    #[serde(skip)]
+    pub server: Option<String>,
     pub song_count: i64,
     pub downloaded: i64,
     pub bytes: i64,

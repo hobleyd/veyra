@@ -8,9 +8,10 @@
 //! from there.
 
 use crate::analysis;
-use crate::db::{now, Db, LocalSong};
+use crate::db::{now, server_key, Db, LocalSong};
 use crate::error::{Error, Result};
 use crate::model::Song;
+use crate::relink::{self, Found};
 use crate::smart;
 use crate::subsonic::Client;
 use serde::Serialize;
@@ -171,7 +172,7 @@ impl Syncer {
 
     /// Looks every item up on the server again. An item that can't be looked
     /// up keeps the songs it had, so being away from the server never deletes
-    /// music.
+    /// music. Nor does moving to another: items are found there by name.
     fn refresh_items(&self) -> Result<()> {
         let items = self.db.lock().unwrap().items(None)?;
         let total = items.len() as u32;
@@ -182,14 +183,35 @@ impl Syncer {
                 s.done = i as u32;
                 s.total = total;
             });
-            match self.songs_for(&item.kind, &item.reference) {
-                Ok(songs) => self.db.lock().unwrap().set_item_songs(item.id, &songs)?,
+            let server = self.client.base();
+            match relink::look_up(&self.client, &self.db, item) {
+                Ok(Found::Songs(songs, now_at)) => {
+                    let mut db = self.db.lock().unwrap();
+                    if let Some(m) = &now_at {
+                        if !db.relink_item(item.id, &item.kind, &item.reference, m)? {
+                            continue;
+                        }
+                    }
+                    let moved = item.server.as_ref().is_some_and(|s| *s != server_key(server));
+                    if moved {
+                        db.forget_reused_ids(&songs)?;
+                    }
+                    db.set_item_songs(item.id, &songs)?;
+                    db.set_item_server(item.id, server)?;
+                    relink::adopt_files(&db, &self.data_dir, item.id, moved)?;
+                }
                 // Gone from the server: drop its songs rather than keep
                 // syncing something that no longer exists.
-                Err(e) if e.code == Some(70) => {
+                Ok(Found::Gone { moved: false }) => {
                     let db = self.db.lock().unwrap();
-                    db.set_item_error(item.id, &e.message)?;
+                    db.set_item_error(item.id, "Not found on the server (it may have been removed).")?;
                     db.clear_item_songs(item.id)?;
+                }
+                // Never seen on this server: that's no reason to delete it.
+                Ok(Found::Gone { moved: true }) => {
+                    let message = "Not found by name on the new server. Its downloads are kept until you remove it.";
+                    self.db.lock().unwrap().set_item_error(item.id, message)?;
+                    self.set(|s| s.errors.push(format!("{}: {message}", item.name)));
                 }
                 Err(e) => {
                     self.db.lock().unwrap().set_item_error(item.id, &e.message)?;
@@ -200,6 +222,7 @@ impl Syncer {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn songs_for(&self, kind: &str, reference: &str) -> Result<Vec<Song>> {
         songs_for(&self.client, &self.db, kind, reference)
     }
@@ -622,6 +645,7 @@ mod tests {
         syncer.db.lock().unwrap().add_item("album", "al1", "Parallel Lines", None, None).unwrap();
         syncer.run().unwrap();
         s.reply("getAlbum", r#"{"subsonic-response":{"status":"failed","error":{"code":70,"message":"Album not found"}}}"#);
+        s.reply("search3", &ok(r#""searchResult3":{}"#));
         syncer.run().unwrap();
         assert!(!dir.0.join("music/s1.mp3").exists());
     }

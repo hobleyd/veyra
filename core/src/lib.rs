@@ -18,6 +18,7 @@ pub mod immich;
 pub mod jellyfin;
 pub mod lyrics;
 pub mod model;
+pub mod relink;
 pub mod smart;
 pub mod song_words;
 pub mod subsonic;

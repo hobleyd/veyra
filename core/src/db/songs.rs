@@ -7,14 +7,17 @@ use rusqlite::{params, OptionalExtension};
 
 impl Db {
 
-    /// Songs some item wants that have no file yet, in item order.
+    /// Songs some item wants that have no file yet, in item order. Items not
+    /// found on this server are left out: it doesn't know their songs.
     pub fn wanted_songs(&self) -> Result<Vec<Song>> {
         let mut st = self.conn.prepare(&format!(
             "select {SONG_COLS} from songs s
-             where s.local_file is null and s.id in (select song_id from item_songs)
+             where s.local_file is null and s.id in (
+                 select x.song_id from item_songs x join items i on i.id = x.item_id
+                 where ?1 is null or i.server is null or i.server = ?1)
              order by (select min(x.item_id * 100000 + x.position) from item_songs x where x.song_id = s.id)"
         ))?;
-        let rows = st.query_map([], song_row)?;
+        let rows = st.query_map([self.server()?], song_row)?;
         Ok(rows.map(|r| r.map(|s| s.song)).collect::<rusqlite::Result<_>>()?)
     }
 

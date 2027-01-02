@@ -17,10 +17,11 @@ impl Db {
         cover_art: Option<&str>,
     ) -> Result<i64> {
         self.conn.execute(
-            "insert into items(kind, ref, name, subtitle, cover_art, added_at) values (?, ?, ?, ?, ?, ?)
+            "insert into items(kind, ref, name, subtitle, cover_art, added_at, server) values (?, ?, ?, ?, ?, ?, ?)
              on conflict(kind, ref) do update set name = excluded.name,
-                 subtitle = coalesce(excluded.subtitle, subtitle), cover_art = coalesce(excluded.cover_art, cover_art)",
-            params![kind, reference, name, subtitle, cover_art, now()],
+                 subtitle = coalesce(excluded.subtitle, subtitle), cover_art = coalesce(excluded.cover_art, cover_art),
+                 server = excluded.server",
+            params![kind, reference, name, subtitle, cover_art, now(), self.server()?],
         )?;
         Ok(self.conn.query_row("select id from items where kind = ? and ref = ?", [kind, reference], |r| r.get(0))?)
     }
@@ -73,7 +74,7 @@ impl Db {
                                            where x2.item_id = i.id and s2.cover_art is not null
                                            order by x2.position limit 1)),
                     i.added_at, i.synced_at, i.error,
-                    count(x.song_id), count(s.local_file), coalesce(sum(s.local_bytes), 0)
+                    count(x.song_id), count(s.local_file), coalesce(sum(s.local_bytes), 0), i.server
              from items i
              left join item_songs x on x.item_id = i.id
              left join songs s on s.id = x.song_id
@@ -95,6 +96,7 @@ impl Db {
                 song_count: r.get(9)?,
                 downloaded: r.get(10)?,
                 bytes: r.get(11)?,
+                server: r.get(12)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
