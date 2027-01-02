@@ -228,3 +228,11 @@ fn bands_follow_the_music() {
         assert_eq!((0..3).max_by_key(|i| last[*i]), Some(loudest), "{name}: {last:?}");
     }
 }
+
+#[test]
+fn picks_words_to_search_photos_for() {
+    let dir = TempDir::new();
+    let core = Core::with_transport(&dir.0, FakeServer::new()).unwrap();
+    let words = core.call("song_words", &json!({ "title": "Harbour Lights (Live)", "lyrics": ["A boat on the river", "boats"] })).unwrap();
+    assert_eq!(words, json!({ "title": "Harbour Lights", "words": ["boat", "river"] }));
+}

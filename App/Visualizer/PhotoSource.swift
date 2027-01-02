@@ -40,8 +40,12 @@ final class PhotoSource {
     private var ids: [String] = []
     /// What `ids` and `assets` were chosen for: the song when they go with it.
     private var dealtFor: String?
-    /// Photos from a server shown lately, so a song's best matches don't come round again and again.
+    /// Photos shown lately, so a song's best matches don't come round again and again.
     private var shown: [String] = []
+    /// iPhone photos that go with the song, found in Phwoto's index, next first.
+    private var phoneMatches: [String] = []
+    /// Whether the next iPhone photo is one of those, or one at random.
+    private var matchTurn = true
 
     private var assets: PHFetchResult<PHAsset>?
     private var deck = ShuffleDeck(count: 0)
@@ -99,22 +103,52 @@ final class PhotoSource {
         switch choice.match {
         case .off: return nil
         case .year: return song.year == nil ? nil : song
-        case .words: return choice.place.includesImmich ? song : nil
+        case .words: return choice.place.includesImmich || (choice.place.includesIPhone && PhwotoIndex.exists) ? song : nil
         }
     }
 
     /// Starts again when the song the photos go with changes.
-    private func follow() {
-        let now = matching?.id
-        guard now != dealtFor else { return }
-        dealtFor = now
+    private func follow() async {
+        let song = matching
+        guard song?.id != dealtFor else { return }
+        dealtFor = song?.id
         ids = []
+        phoneMatches = []
+        matchTurn = true
         if choice.place.includesIPhone {
-            let year = choice.match == .year ? matching?.year : nil
+            let year = choice.match == .year ? song?.year : nil
             open(albumID: choice.albumID, year: year)
             // None from that year: any will do.
             if year != nil, assets?.count == 0 { open(albumID: choice.albumID, year: nil) }
+            if let song, choice.match == .words { await matchOnIPhone(song) }
         }
+    }
+
+    /// The iPhone's photos of what the song's title and lyrics mention, from
+    /// Phwoto's index, in the album chosen if there is one.
+    private func matchOnIPhone(_ song: Song) async {
+        guard Self.isAllowed else { return }
+        let lyrics = await lyricsOf(song)
+        guard let words = try? await EngineMusicService.shared.songWords(title: song.title, lyrics: lyrics) else { return }
+        let searches = (words.title.map { [(text: $0, count: 5)] } ?? []) + words.words.map { (text: $0, count: 3) }
+        let seen = Set(shown)
+        var found = await Task.detached(priority: .utility) { PhwotoIndex.matches(searches, shown: seen) }.value
+        if let albumID = choice.albumID, !found.isEmpty,
+           let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [albumID], options: nil).firstObject {
+            let options = PHFetchOptions()
+            options.predicate = NSPredicate(format: "localIdentifier IN %@", found)
+            var inAlbum = Set<String>()
+            PHAsset.fetchAssets(in: album, options: options).enumerateObjects { asset, _, _ in inAlbum.insert(asset.localIdentifier) }
+            found = found.filter(inAlbum.contains)
+        }
+        // (Still the same song.)
+        if dealtFor == song.id { phoneMatches = found }
+    }
+
+    private func remember(_ id: String) {
+        shown.removeAll { $0 == id }
+        shown.append(id)
+        if shown.count > 300 { shown.removeFirst(shown.count - 300) }
     }
 
     /// Opens an album, or the whole library for nil (or an album that has
@@ -141,7 +175,7 @@ final class PhotoSource {
 
     /// The next photo, or nil if there are none (or none that will load).
     func next() async -> CGImage? {
-        follow()
+        await follow()
         switch choice.place {
         case .iPhone: return await nextOnIPhone()
         case .jellyfin: return await nextOnJellyfin()
@@ -184,9 +218,7 @@ final class PhotoSource {
             do {
                 if ids.isEmpty { ids = try await immichDeck(immich).reversed() }
                 guard let id = ids.popLast() else { return nil }
-                shown.removeAll { $0 == id }
-                shown.append(id)
-                if shown.count > 300 { shown.removeFirst(shown.count - 300) }
+                remember(id)
                 let data = try await service.immichPhoto(immich, id: id)
                 if let image = UIImage(data: data), let upright = await Self.upright(image) { return upright }
             } catch {
@@ -226,6 +258,14 @@ final class PhotoSource {
     }
 
     private func nextOnIPhone() async -> CGImage? {
+        // A match, then one at random, and so on.
+        matchTurn.toggle()
+        while !matchTurn, !phoneMatches.isEmpty {
+            let id = phoneMatches.removeFirst()
+            remember(id)
+            if let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject,
+               let image = await Self.load(asset), let upright = await Self.upright(image) { return upright }
+        }
         guard let assets else { return nil }
         var failures = 0
         for _ in 0..<min(assets.count, 200) {

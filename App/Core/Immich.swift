@@ -49,4 +49,15 @@ extension EngineMusicService {
     func immichPhoto(_ immich: ImmichKey, id: String) async throws -> Data {
         try photoData(try await engine.call("immich_photo", ["immich": object(immich), "id": id], as: String.self))
     }
+
+    /// What to search a photo library for, to go with a song (core/src/song_words.rs).
+    func songWords(title: String, lyrics: [String]) async throws -> SongWords {
+        try await engine.call("song_words", ["title": title, "lyrics": lyrics], as: SongWords.self)
+    }
+}
+
+/// A song's tidied title, and the things its lyrics mention that a photo could show.
+struct SongWords: Codable, Equatable {
+    let title: String?
+    let words: [String]
 }

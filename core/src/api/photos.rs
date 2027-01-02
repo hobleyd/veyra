@@ -35,6 +35,13 @@ pub(super) fn handle(core: &Core, method: &str, args: &Value) -> Option<Result<V
             let shown: Vec<String> = opt(args, "shown").unwrap_or_default();
             Ok(json!(i.matches(http, &arg::<String>(args, "title")?, &lyrics, album.as_deref(), &shown)?))
         }),
+        // What to search any photo library for, to go with a song.
+        "song_words" => {
+            let lyrics: Vec<String> = opt(args, "lyrics").unwrap_or_default();
+            arg::<String>(args, "title").map(|t| {
+                json!({ "title": crate::song_words::title(&t), "words": crate::song_words::picturable(&lyrics, 4) })
+            })
+        }
         "immich_photo" => immich().and_then(|i| Ok(json!(STANDARD.encode(i.photo(http, &arg::<String>(args, "id")?)?)))),
         _ => return None,
     })

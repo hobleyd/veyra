@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-<dict/>
+<dict>
+	<!-- Phwoto's, for reading the photo index it builds (App/Visualizer/PhwotoIndex.swift). -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.au.com.sharpblue.phwoto</string>
+	</array>
+</dict>
 </plist>

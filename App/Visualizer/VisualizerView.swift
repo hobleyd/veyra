@@ -293,8 +293,12 @@ struct VisualizerSettingsView: View {
                     Text("Photos come at random.")
                 case .words where settings.photoPlace.includesImmich:
                     Text("Immich's smart search finds photos like the song's title and the things its lyrics mention, such as the sea or a church. They take turns with random ones.")
+                case .words where settings.photoPlace.includesIPhone && PhwotoIndex.exists:
+                    Text("The iPhone's photos of the things the song's title and lyrics mention, such as the sea or a dog, found in the index Phwoto keeps. They take turns with random ones.")
+                case .words where settings.photoPlace.includesIPhone:
+                    Text("iOS doesn't let apps search your photos by what's in them, so Veyra uses the index that the Phwoto app builds. Install Phwoto and let it scan your photos; until then these come at random.")
                 case .words:
-                    Text("Only Immich can search photos by what's in them, so these come at random. Choose Immich above, or The Song's Year.")
+                    Text("Jellyfin can't search photos by what's in them, so these come at random. Choose Immich or This iPhone above, or The Song's Year.")
                 case .year:
                     Text("Photos taken the year the song came out, or random ones if there are none from then.")
                 }

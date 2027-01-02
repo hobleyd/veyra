@@ -29,9 +29,10 @@ plays anywhere, including in the car through CarPlay. There's an Android TV vers
   picks the album, effect and strength). Tap it for controls. The photos can be the iPhone's, a
   [Jellyfin](https://jellyfin.org) server's, or both (see "Photos from Jellyfin"), or an
   [Immich](https://immich.app) server's, over https, with an API key that only needs asset.read,
-  asset.view and album.read. **Match the song** picks photos taken the year the song came out, or,
-  from Immich, photos like the song's title and the things its lyrics mention, found by Immich's
-  smart search, taking turns with random ones.
+  asset.view and album.read. **Match the song** picks photos taken the year the song came out, or
+  photos of what the song's title and lyrics mention, taking turns with random ones: from Immich,
+  by its smart search; from the iPhone, by the index the Phwoto app builds of what's in each
+  photo (iOS doesn't let apps search the Photos library themselves).
 - **Lyrics (experimental).** The slideshow shows each line as it's sung. Time-synced lyrics come from
   the song's own file or [LRCLIB](https://lrclib.net); failing that, the iPhone transcribes the
   downloaded song, marked auto-generated. Each song is done once and kept on the phone (the
